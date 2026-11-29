@@ -1,0 +1,330 @@
+#pragma once
+
+#include <Arduino.h>
+#include "driver/gpio.h"
+#include "driver/uart.h"
+#include "esp_timer.h"
+
+#include "config_store.h"
+#include "ecp_protocol.h"
+
+namespace vista {
+
+// Software 4800-baud 8-E-2 monitor edge buffer for GPIO 10 (Terminal 6 Green wire)
+struct MonEdge {
+  uint32_t timestamp_us;
+  uint8_t level;
+};
+
+class EcpHardware {
+ public:
+  void begin(const BridgeConfig& cfg, EcpEngine* engine) {
+    cfg_ = cfg;
+    engine_ = engine;
+    engine_->setKeypadAddress(cfg_.keypad_addr);
+
+    setupRebootPin();
+    setupUart();
+    setupMonitorIsr();
+
+    Serial.printf(
+        "[ECP-HW] Initialized UART1 (4800 8E2) RX=GPIO%u(inv=%d) TX=GPIO%u(inv=%d) "
+        "MON=GPIO%u REBOOT=GPIO%u KP_ADDR=%u\n",
+        cfg_.rx_pin, cfg_.invert_rx ? 1 : 0, cfg_.tx_pin,
+        cfg_.invert_tx ? 1 : 0, cfg_.monitor_pin, cfg_.reboot_pin,
+        cfg_.keypad_addr);
+  }
+
+  void reconfigure(const BridgeConfig& cfg) {
+    bool uart_changed = (cfg.rx_pin != cfg_.rx_pin) ||
+                        (cfg.tx_pin != cfg_.tx_pin) ||
+                        (cfg.invert_rx != cfg_.invert_rx) ||
+                        (cfg.invert_tx != cfg_.invert_tx);
+    cfg_ = cfg;
+    if (engine_) {
+      engine_->setKeypadAddress(cfg_.keypad_addr);
+    }
+    setupRebootPin();
+    if (uart_changed) {
+      uart_driver_delete(UART_NUM_1);
+      setupUart();
+    }
+  }
+
+  void poll(uint32_t now_ms) {
+    processUartEvents(now_ms);
+    processMonitorEdges(now_ms);
+    processPollRequestPulse(now_ms);
+    processRebootRelay(now_ms);
+    if (engine_) {
+      engine_->tick(now_ms);
+    }
+  }
+
+  void triggerPanelReboot(uint32_t duration_ms, bool auto_installer_chord) {
+    uint32_t now_ms = millis();
+    uint32_t pulse = (duration_ms >= 500 && duration_ms <= 30000)
+                         ? duration_ms
+                         : cfg_.reboot_pulse_ms;
+    reboot_active_ = true;
+    reboot_end_ms_ = now_ms + pulse;
+    digitalWrite(cfg_.reboot_pin, cfg_.reboot_active_high ? HIGH : LOW);
+    if (engine_) {
+      engine_->recordPanelReboot(now_ms, auto_installer_chord);
+    }
+    Serial.printf("[ECP-HW] Panel reboot relay ASSERTED on GPIO%u for %lu ms (auto_chord=%d)\n",
+                  cfg_.reboot_pin, static_cast<unsigned long>(pulse),
+                  auto_installer_chord ? 1 : 0);
+  }
+
+  bool isRebooting() const { return reboot_active_; }
+
+  uint32_t rebootRemainingMs(uint32_t now_ms) const {
+    if (!reboot_active_) return 0;
+    int32_t rem = static_cast<int32_t>(reboot_end_ms_ - now_ms);
+    return rem > 0 ? static_cast<uint32_t>(rem) : 0;
+  }
+
+ private:
+  static constexpr size_t kEdgeBufSize = 256;
+  static constexpr uint32_t kBitTimeUs = 208;  // 1,000,000 / 4800 = 208.33 us
+
+  void setupRebootPin() {
+    pinMode(cfg_.reboot_pin, OUTPUT);
+    digitalWrite(cfg_.reboot_pin, cfg_.reboot_active_high ? LOW : HIGH);
+  }
+
+  void setupUart() {
+    uart_config_t uart_config = {};
+    uart_config.baud_rate = 4800;
+    uart_config.data_bits = UART_DATA_8_BITS;
+    uart_config.parity = UART_PARITY_EVEN;
+    uart_config.stop_bits = UART_STOP_BITS_2;
+    uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    uart_config.source_clk = UART_SCLK_DEFAULT;
+
+    uart_driver_install(UART_NUM_1, 512, 256, 24, &uart_queue_, 0);
+    uart_param_config(UART_NUM_1, &uart_config);
+    uart_set_pin(UART_NUM_1, cfg_.tx_pin, cfg_.rx_pin, UART_PIN_NO_CHANGE,
+                 UART_PIN_NO_CHANGE);
+
+    uint32_t inv_mask = 0;
+    if (cfg_.invert_rx) inv_mask |= UART_SIGNAL_RXD_INV;
+    if (cfg_.invert_tx) inv_mask |= UART_SIGNAL_TXD_INV;
+    uart_set_line_inverse(UART_NUM_1, inv_mask);
+
+    // Ensure TX idle state leaves 2N3904 OFF (GPIO LOW when invert_tx=true)
+    gpio_set_pull_mode(static_cast<gpio_num_t>(cfg_.rx_pin), GPIO_PULLUP_ONLY);
+  }
+
+  void setupMonitorIsr() {
+    s_instance_ = this;
+    pinMode(cfg_.monitor_pin, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(cfg_.monitor_pin), onMonitorEdgeIsr,
+                    CHANGE);
+  }
+
+  static void IRAM_ATTR onMonitorEdgeIsr() {
+    EcpHardware* self = s_instance_;
+    if (!self) return;
+    uint32_t now_us = static_cast<uint32_t>(esp_timer_get_time());
+    int raw_lvl = gpio_get_level(static_cast<gpio_num_t>(self->cfg_.monitor_pin));
+    uint8_t lvl = self->cfg_.invert_mon ? (raw_lvl ? 0 : 1) : (raw_lvl ? 1 : 0);
+
+    size_t next = (self->edge_head_ + 1) & (kEdgeBufSize - 1);
+    if (next != self->edge_tail_) {
+      self->edges_[self->edge_head_].timestamp_us = now_us;
+      self->edges_[self->edge_head_].level = lvl;
+      self->edge_head_ = next;
+    }
+  }
+
+  void processUartEvents(uint32_t now_ms) {
+    if (!uart_queue_ || !engine_) return;
+    uart_event_t ev;
+    uint8_t buf[64];
+
+    while (xQueueReceive(uart_queue_, &ev, 0) == pdTRUE) {
+      switch (ev.type) {
+        case UART_DATA: {
+          int n = uart_read_bytes(UART_NUM_1, buf,
+                                  ev.size < sizeof(buf) ? ev.size : sizeof(buf),
+                                  0);
+          for (int i = 0; i < n; ++i) {
+            last_rx_activity_ms_ = now_ms;
+            bool polled_us = engine_->feedRxByte(buf[i], now_ms);
+            if (polled_us && engine_->hasPendingKeys()) {
+              transmitPendingKeypadPacket(now_ms);
+            }
+          }
+          break;
+        }
+        case UART_PARITY_ERR:
+          engine_->reportParityError(now_ms, "RX(GPIO4)");
+          uart_flush_input(UART_NUM_1);
+          break;
+        case UART_FRAME_ERR:
+          // Ignore isolated break/sync pulses at 0x00 during ECP address polling unless persistent
+          frame_err_streak_++;
+          if (frame_err_streak_ >= 4) {
+            engine_->reportFramingError(now_ms, "RX(GPIO4)");
+            frame_err_streak_ = 0;
+          }
+          break;
+        case UART_FIFO_OVF:
+        case UART_BUFFER_FULL:
+          uart_flush_input(UART_NUM_1);
+          xQueueReset(uart_queue_);
+          break;
+        default:
+          break;
+      }
+      if (ev.type == UART_DATA) {
+        frame_err_streak_ = 0;
+      }
+    }
+  }
+
+  void transmitPendingKeypadPacket(uint32_t now_ms) {
+    uint8_t pkt[16];
+    size_t len = engine_->popKeypadReplyPacket(pkt, sizeof(pkt), now_ms);
+    if (len == 0) return;
+
+    // Brief 1.5ms turnaround guard after panel F6 <addr> byte
+    delayMicroseconds(1500);
+
+    // Check Green bus idle before asserting TX (active-low bus idles HIGH = 1)
+    int mon_raw = digitalRead(cfg_.monitor_pin);
+    bool bus_busy = cfg_.invert_mon ? (mon_raw == HIGH) : (mon_raw == LOW);
+    if (bus_busy) {
+      engine_->reportCollision(now_ms);
+      return;
+    }
+
+    suppress_mon_until_ms_ = now_ms + 40;
+    uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(pkt), len);
+    uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(35));
+  }
+
+  void processPollRequestPulse(uint32_t now_ms) {
+    if (!engine_ || !engine_->hasPendingKeys()) return;
+    // If keys are waiting and we saw an F7 broadcast recently without an F6 poll,
+    // request a keypad poll during the inter-frame window by sending a short ACK byte.
+    if (engine_->state().ecp_synced &&
+        (now_ms - last_poll_req_ms_) > 250 &&
+        (now_ms - last_rx_activity_ms_) >= 4 &&
+        (now_ms - last_rx_activity_ms_) <= 18) {
+      uint8_t req_mask = 0xFE;  // Short active pulse requesting keypad poll
+      suppress_mon_until_ms_ = now_ms + 15;
+      uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(&req_mask), 1);
+      last_poll_req_ms_ = now_ms;
+    }
+  }
+
+  void processMonitorEdges(uint32_t now_ms) {
+    // Reconstruct 4800 8E2 bytes from captured edge transitions on GPIO 10
+    while (edge_tail_ != edge_head_) {
+      MonEdge e = edges_[edge_tail_];
+      edge_tail_ = (edge_tail_ + 1) & (kEdgeBufSize - 1);
+
+      if (now_ms < suppress_mon_until_ms_) {
+        mon_in_byte_ = false;
+        continue;
+      }
+
+      if (!mon_in_byte_) {
+        // Falling edge (1 -> 0) marks UART Start Bit
+        if (e.level == 0) {
+          mon_in_byte_ = true;
+          mon_start_us_ = e.timestamp_us;
+          mon_last_edge_us_ = e.timestamp_us;
+          mon_cur_level_ = 0;
+          mon_bits_sampled_ = 0;
+          mon_shift_ = 0;
+        }
+      } else {
+        // Fill bits up to this edge's timestamp
+        sampleMonBitsUntil(e.timestamp_us, now_ms);
+        mon_cur_level_ = e.level;
+        mon_last_edge_us_ = e.timestamp_us;
+      }
+    }
+
+    // Flush trailing high idle bits after final rising edge of a frame
+    if (mon_in_byte_) {
+      uint32_t now_us = static_cast<uint32_t>(esp_timer_get_time());
+      if ((now_us - mon_start_us_) >= (12U * kBitTimeUs)) {
+        sampleMonBitsUntil(now_us, now_ms);
+        mon_in_byte_ = false;
+      }
+    }
+  }
+
+  void sampleMonBitsUntil(uint32_t edge_us, uint32_t now_ms) {
+    // Bit 0 center is +1.5 bit times from start edge: 312us, then +208us per bit
+    // Total bits after start: 8 data + 1 even parity + 2 stop = 11 bits
+    while (mon_bits_sampled_ < 10) {
+      uint32_t sample_offset_us = 312U + mon_bits_sampled_ * kBitTimeUs;
+      if ((edge_us - mon_start_us_) < sample_offset_us) {
+        break;
+      }
+      if (mon_bits_sampled_ < 8) {
+        if (mon_cur_level_) {
+          mon_shift_ |= static_cast<uint8_t>(1U << mon_bits_sampled_);
+        }
+      } else if (mon_bits_sampled_ == 8) {
+        mon_parity_bit_ = mon_cur_level_;
+      } else if (mon_bits_sampled_ == 9) {
+        // Stop bit 1 must be HIGH (1)
+        if (mon_cur_level_ == 1 && engine_) {
+          uint8_t ones = __builtin_popcount(mon_shift_) + mon_parity_bit_;
+          if ((ones & 1U) == 0U) {
+            engine_->feedMonitorByte(mon_shift_, now_ms);
+          }
+        }
+        mon_in_byte_ = false;
+        break;
+      }
+      mon_bits_sampled_++;
+    }
+  }
+
+  void processRebootRelay(uint32_t now_ms) {
+    if (reboot_active_ && static_cast<int32_t>(now_ms - reboot_end_ms_) >= 0) {
+      reboot_active_ = false;
+      digitalWrite(cfg_.reboot_pin, cfg_.reboot_active_high ? LOW : HIGH);
+      Serial.printf("[ECP-HW] Panel reboot relay RELEASED on GPIO%u (power restored)\n",
+                    cfg_.reboot_pin);
+    }
+  }
+
+  static EcpHardware* s_instance_;
+
+  BridgeConfig cfg_;
+  EcpEngine* engine_ = nullptr;
+  QueueHandle_t uart_queue_ = nullptr;
+
+  volatile MonEdge edges_[kEdgeBufSize];
+  volatile size_t edge_head_ = 0;
+  size_t edge_tail_ = 0;
+
+  bool mon_in_byte_ = false;
+  uint32_t mon_start_us_ = 0;
+  uint32_t mon_last_edge_us_ = 0;
+  uint8_t mon_cur_level_ = 1;
+  uint8_t mon_bits_sampled_ = 0;
+  uint8_t mon_shift_ = 0;
+  uint8_t mon_parity_bit_ = 0;
+
+  uint32_t frame_err_streak_ = 0;
+  uint32_t last_rx_activity_ms_ = 0;
+  uint32_t last_poll_req_ms_ = 0;
+  uint32_t suppress_mon_until_ms_ = 0;
+
+  bool reboot_active_ = false;
+  uint32_t reboot_end_ms_ = 0;
+};
+
+inline EcpHardware* EcpHardware::s_instance_ = nullptr;
+
+}  // namespace vista
