@@ -170,10 +170,12 @@ th { color: var(--muted); font-weight: 600; }
 
 <nav>
   <button class="active" onclick="openTab('dash', this)">Dashboard &amp; Keypad</button>
+  <button id="nav-wiring" onclick="openTab('wiring', this)">Wiring Guide</button>
   <button onclick="openTab('history', this)">Signal History (&lt;1MB)</button>
   <button onclick="openTab('dump', this)">Function Dump</button>
-  <button onclick="openTab('wifi', this)">Wi-Fi &amp; Network Setup</button>
+  <button id="nav-wifi" onclick="openTab('wifi', this)">Wi-Fi &amp; Network Setup</button>
   <button onclick="openTab('mqtt', this)">MQTT &amp; HA API</button>
+  <button onclick="openTab('backup', this)">Backup &amp; Restore</button>
 </nav>
 
 <main>
@@ -421,6 +423,281 @@ th { color: var(--muted); font-weight: 600; }
       </div>
     </div>
   </section>
+
+  <!-- TAB 6: CONFIG BACKUP & RESTORE -->
+  <section id="tab-backup" class="tab">
+    <div class="grid">
+      <div class="card">
+        <h2>Export Persistent Configuration Backup</h2>
+        <p style="font-size:0.84rem;color:var(--muted)">
+          All Wi-Fi, mDNS hostname, Home Assistant API password, ECP pin/polarity, relay timing, and MQTT settings are stored in NVS across power cycles with a redundant CRC32-verified snapshot (Active NVS CRC32: <code id="lbl-cfg-crc">--------</code>).
+        </p>
+        <div class="row">
+          <a class="btn primary" href="/api/config/backup?download=1" style="text-decoration:none">Download Backup (.JSON)</a>
+          <button class="btn" onclick="loadConfigBackup()">Refresh Preview</button>
+          <button class="btn" onclick="copyConfigBackup()">Copy JSON</button>
+        </div>
+        <label>Serialized Config Backup Preview (<code>vista_ecp_bridge_config_v1</code>)</label>
+        <textarea id="backup-preview" class="mono" rows="12" readonly style="width:100%;background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:10px"></textarea>
+      </div>
+
+      <div class="card">
+        <h2>Restore Configuration Backup to NVS</h2>
+        <p style="font-size:0.84rem;color:var(--muted)">
+          Upload a previously downloaded <code>adthack-config-backup.json</code> file or paste backup JSON below. CRC32 and schema are verified before writing to ESP32-C6 NVS flash.
+        </p>
+        <label>Load from Backup File (.json)</label>
+        <input id="restore-file" type="file" accept=".json,application/json" onchange="onBackupFileSelected(this)" style="width:100%">
+        <label>Backup JSON Payload</label>
+        <textarea id="restore-json" class="mono" rows="9" placeholder='{"schema":"vista_ecp_bridge_config_v1", ...}' style="width:100%;background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:10px"></textarea>
+        <label><input type="checkbox" id="restore-reboot"> Restart ESP32-C6 MCU after saving to NVS</label>
+        <div class="row" style="margin-top:12px">
+          <button class="btn success" onclick="restoreConfigBackup()">Validate &amp; Restore to NVS</button>
+          <button class="btn danger" onclick="resetFactoryConfig()">Reset Factory Defaults</button>
+        </div>
+        <div id="restore-status" class="mono" style="margin-top:8px;font-size:0.82rem;color:var(--muted)"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 7: WIRING & PINOUT FLOWCHART -->
+  <section id="tab-wiring" class="tab">
+    <div class="card" style="border-color:var(--amber);background:rgba(210,153,34,0.08)">
+      <div class="row" style="justify-content:space-between;margin-bottom:4px">
+        <h2 style="border:none;margin:0;padding:0;color:#e3b341">&#9888; Mandatory Pre-Flight Voltage Check (Read Before Wiring Power)</h2>
+        <button class="btn" onclick="window.print()">Print Wiring Guide</button>
+      </div>
+      <p style="margin:6px 0 0;font-size:0.88rem">
+        <strong>1. Disconnect ESP32-C6 first:</strong> Wire VISTA Terminal 4 (<code>AUX -</code>) and Terminal 5 (<code>AUX +12V</code>) into the <strong>LM2596</strong> input, measure <code>OUT+</code> to <code>OUT-</code> with a multimeter, and turn the brass <code>W103</code> trimpot counter-clockwise until output reads <strong><code>5.00V &plusmn; 0.05V DC</code></strong> before touching the ESP32-C6 <code>5V</code> pin.<br>
+        <strong>2. Common Ground Required:</strong> VISTA Terminal 4 (<code>AUX -</code>), LM2596 <code>IN-/OUT-</code>, <code>2N3904</code> Emitter (Pin 1), Relay <code>GND</code>, and ESP32-C6 <code>GND</code> MUST all share one common ground reference.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="border:none;margin:0;padding:0">End-to-End Signal &amp; Power Wiring Flowchart</h2>
+        <span class="mono" style="color:var(--muted);font-size:0.8rem">12V ECP Bus &rarr; Passive/NPN Level Shift &rarr; 3.3V ESP32-C6</span>
+      </div>
+      <div style="overflow-x:auto;margin-top:10px">
+        <svg viewBox="0 0 1040 530" style="width:100%;min-width:780px;height:auto;display:block" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="#f85149"/>
+            </marker>
+            <marker id="arr-gnd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="#8b949e"/>
+            </marker>
+            <marker id="arr-yel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="#e3b341"/>
+            </marker>
+            <marker id="arr-grn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="#3fb950"/>
+            </marker>
+            <marker id="arr-blu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="#58a6ff"/>
+            </marker>
+            <marker id="arr-pur" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="#bc8cff"/>
+            </marker>
+          </defs>
+
+          <!-- LEFT BOX: VISTA-20P BRAIN BOARD -->
+          <rect x="18" y="20" width="262" height="490" rx="10" fill="#111820" stroke="#30363d" stroke-width="2"/>
+          <text x="149" y="47" text-anchor="middle" fill="#79c0ff" font-size="14" font-weight="700">VISTA-20P / ADT BRAIN</text>
+          <text x="149" y="65" text-anchor="middle" fill="#8b949e" font-size="11">SAVS20P5 &bull; Screw Terminals</text>
+
+          <!-- Screw Terminals -->
+          <rect x="34" y="84" width="230" height="52" rx="6" fill="#161b22" stroke="#bc8cff" stroke-width="1.5"/>
+          <text x="46" y="106" fill="#e6edf3" font-size="12.5" font-weight="700">Term 1 &amp; 2 &mdash; 16.5V AC</text>
+          <text x="46" y="124" fill="#8b949e" font-size="11">Panel Power Input (+ Batt Disc.)</text>
+
+          <rect x="34" y="156" width="230" height="52" rx="6" fill="#161b22" stroke="#f85149" stroke-width="1.5"/>
+          <text x="46" y="178" fill="#ffa198" font-size="12.5" font-weight="700">Term 5 &mdash; AUX + (RED)</text>
+          <text x="46" y="196" fill="#8b949e" font-size="11">+12.0V to 13.8V DC Bus Supply</text>
+
+          <rect x="34" y="224" width="230" height="52" rx="6" fill="#161b22" stroke="#8b949e" stroke-width="1.5"/>
+          <text x="46" y="246" fill="#e6edf3" font-size="12.5" font-weight="700">Term 4 &mdash; AUX &minus; (BLACK)</text>
+          <text x="46" y="264" fill="#8b949e" font-size="11">Common System Ground (GND)</text>
+
+          <rect x="34" y="302" width="230" height="54" rx="6" fill="#161b22" stroke="#e3b341" stroke-width="1.5"/>
+          <text x="46" y="324" fill="#e3b341" font-size="12.5" font-weight="700">Term 7 &mdash; DATA OUT (YELLOW)</text>
+          <text x="46" y="342" fill="#8b949e" font-size="11">Panel TX &rarr; Keypads (12V 4800 8E2)</text>
+
+          <rect x="34" y="392" width="230" height="62" rx="6" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+          <text x="46" y="415" fill="#7ee787" font-size="12.5" font-weight="700">Term 6 &mdash; DATA IN (GREEN)</text>
+          <text x="46" y="433" fill="#8b949e" font-size="11">Panel RX &larr; Keypads (12V Open-Coll.)</text>
+          <text x="46" y="447" fill="#8b949e" font-size="10.5">Splits to 47k&Omega; Monitor + 2N3904 Coll.</text>
+
+          <!-- MIDDLE STAGE COMPONENTS -->
+          <!-- 1. Power-Cycle Relay -->
+          <rect x="380" y="76" width="275" height="64" rx="8" fill="#161b22" stroke="#bc8cff" stroke-width="1.8"/>
+          <text x="517" y="98" text-anchor="middle" fill="#d2a8ff" font-size="12.5" font-weight="700">5V SPDT Power-Cycle Relay</text>
+          <text x="517" y="115" text-anchor="middle" fill="#e6edf3" font-size="11">COM &amp; NC inline with Panel Power</text>
+          <text x="517" y="131" text-anchor="middle" fill="#8b949e" font-size="10.5">Pulses open 5s for *+# Installer Entry</text>
+
+          <!-- 2. LM2596 Buck -->
+          <rect x="380" y="158" width="275" height="78" rx="8" fill="#161b22" stroke="#f85149" stroke-width="1.8"/>
+          <text x="517" y="180" text-anchor="middle" fill="#ffa198" font-size="12.5" font-weight="700">LM2596 Buck Converter (HW-411)</text>
+          <text x="517" y="198" text-anchor="middle" fill="#e6edf3" font-size="11">IN+ (12V) / IN&minus; (GND) &rarr; OUT+ / OUT&minus;</text>
+          <text x="517" y="216" text-anchor="middle" fill="#e3b341" font-size="11" font-weight="700">TRIM W103 TO EXACTLY 5.00V DC!</text>
+
+          <!-- 3. 47k Resistor Yellow RX -->
+          <rect x="415" y="307" width="205" height="44" rx="8" fill="#1f242c" stroke="#e3b341" stroke-width="1.8"/>
+          <text x="517" y="327" text-anchor="middle" fill="#e3b341" font-size="12.5" font-weight="700">47k&Omega; Resistor (Inline)</text>
+          <text x="517" y="343" text-anchor="middle" fill="#8b949e" font-size="10.5">Limits 12V to 0.22mA (Non-Inverted)</text>
+
+          <!-- 4. 47k Resistor Green Monitor -->
+          <rect x="415" y="370" width="205" height="44" rx="8" fill="#1f242c" stroke="#3fb950" stroke-width="1.8"/>
+          <text x="517" y="390" text-anchor="middle" fill="#7ee787" font-size="12.5" font-weight="700">47k&Omega; Resistor (Inline)</text>
+          <text x="517" y="406" text-anchor="middle" fill="#8b949e" font-size="10.5">Monitors Physical Keypad TX</text>
+
+          <!-- 5. 2N3904 + 1k NPN Stage -->
+          <rect x="380" y="432" width="275" height="82" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.8"/>
+          <text x="517" y="452" text-anchor="middle" fill="#79c0ff" font-size="12.5" font-weight="700">2N3904 NPN + 1k&Omega; Base Resistor</text>
+          <text x="517" y="470" text-anchor="middle" fill="#e6edf3" font-size="11">Pin 3 (Collector) &rarr; Term 6 Green Bus</text>
+          <text x="517" y="486" text-anchor="middle" fill="#e6edf3" font-size="11">Pin 2 (Base) &larr; [1k&Omega;] &larr; ESP GPIO <tspan id="svg-tx-pin2">5</tspan></text>
+          <text x="517" y="502" text-anchor="middle" fill="#8b949e" font-size="10.5">Pin 1 (Emitter) &rarr; Common GND (Term 4)</text>
+
+          <!-- RIGHT BOX: ESP32-C6 BRIDGE -->
+          <rect x="758" y="20" width="264" height="490" rx="10" fill="#111820" stroke="#2f81f7" stroke-width="2"/>
+          <text x="890" y="47" text-anchor="middle" fill="#79c0ff" font-size="14" font-weight="700">ESP32-C6 BRIDGE (adthack)</text>
+          <text x="890" y="65" text-anchor="middle" fill="#8b949e" font-size="11">Dual USB-C &bull; 3.3V Logic</text>
+
+          <!-- ESP32 Pins -->
+          <rect x="774" y="84" width="232" height="46" rx="6" fill="#161b22" stroke="#bc8cff" stroke-width="1.5"/>
+          <text x="786" y="105" fill="#d2a8ff" font-size="12.5" font-weight="700">GPIO <tspan id="svg-reb-pin">6</tspan> &mdash; Relay IN</text>
+          <text x="786" y="121" fill="#8b949e" font-size="10.5">Active-HIGH Reboot Trigger</text>
+
+          <rect x="774" y="156" width="232" height="46" rx="6" fill="#161b22" stroke="#f85149" stroke-width="1.5"/>
+          <text x="786" y="177" fill="#ffa198" font-size="12.5" font-weight="700">5V Pin &mdash; Regulated +5.00V</text>
+          <text x="786" y="193" fill="#8b949e" font-size="10.5">From Calibrated LM2596 OUT+</text>
+
+          <rect x="774" y="224" width="232" height="46" rx="6" fill="#161b22" stroke="#8b949e" stroke-width="1.5"/>
+          <text x="786" y="245" fill="#e6edf3" font-size="12.5" font-weight="700">GND Pin &mdash; Common Ground</text>
+          <text x="786" y="261" fill="#8b949e" font-size="10.5">Tied to Term 4, LM2596 &amp; 2N3904-E</text>
+
+          <rect x="774" y="306" width="232" height="46" rx="6" fill="#161b22" stroke="#e3b341" stroke-width="1.5"/>
+          <text x="786" y="327" fill="#e3b341" font-size="12.5" font-weight="700">GPIO <tspan id="svg-rx-pin">4</tspan> &mdash; ECP RX</text>
+          <text x="786" y="343" fill="#8b949e" font-size="10.5">UART1 RX (4800 8E2, inv=false)</text>
+
+          <rect x="774" y="370" width="232" height="46" rx="6" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+          <text x="786" y="391" fill="#7ee787" font-size="12.5" font-weight="700">GPIO <tspan id="svg-mon-pin">10</tspan> &mdash; ECP Monitor</text>
+          <text x="786" y="407" fill="#8b949e" font-size="10.5">Edge ISR Sniffer (4800 8E2)</text>
+
+          <rect x="774" y="434" width="232" height="46" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+          <text x="786" y="455" fill="#79c0ff" font-size="12.5" font-weight="700">GPIO <tspan id="svg-tx-pin">5</tspan> &mdash; ECP TX (Inv)</text>
+          <text x="786" y="471" fill="#8b949e" font-size="10.5">UART1 TX Inverted &rarr; 1k&Omega; &rarr; 2N3904</text>
+
+          <text x="890" y="500" text-anchor="middle" fill="#8b949e" font-size="11">Onboard GPIO <tspan id="svg-led-pin">8</tspan>: WS2812 Status LED</text>
+
+          <!-- WIRES & ARROWS -->
+          <!-- Relay wires -->
+          <line x1="380" y1="108" x2="266" y2="108" stroke="#bc8cff" stroke-width="2.3" stroke-dasharray="6,4" marker-end="url(#arr-pur)"/>
+          <line x1="774" y1="108" x2="657" y2="108" stroke="#bc8cff" stroke-width="2.5" marker-end="url(#arr-pur)"/>
+
+          <!-- +12V -> LM2596 -> +5.00V -->
+          <line x1="264" y1="182" x2="378" y2="182" stroke="#f85149" stroke-width="2.8" marker-end="url(#arr-red)"/>
+          <text x="321" y="174" text-anchor="middle" fill="#ffa198" font-size="10.5" font-weight="700">+12V</text>
+          <line x1="655" y1="180" x2="772" y2="180" stroke="#f85149" stroke-width="2.8" marker-end="url(#arr-red)"/>
+          <text x="714" y="172" text-anchor="middle" fill="#ffa198" font-size="10.5" font-weight="700">+5.00V</text>
+
+          <!-- Common GND bus -->
+          <line x1="264" y1="248" x2="772" y2="248" stroke="#8b949e" stroke-width="2.4" stroke-dasharray="7,4" marker-end="url(#arr-gnd)"/>
+          <line x1="350" y1="248" x2="350" y2="215" stroke="#8b949e" stroke-width="2" stroke-dasharray="4,3"/>
+          <line x1="350" y1="215" x2="380" y2="215" stroke="#8b949e" stroke-width="2" stroke-dasharray="4,3"/>
+          <line x1="350" y1="248" x2="350" y2="498" stroke="#8b949e" stroke-width="2" stroke-dasharray="4,3"/>
+          <line x1="350" y1="498" x2="380" y2="498" stroke="#8b949e" stroke-width="2" stroke-dasharray="4,3"/>
+          <circle cx="350" cy="248" r="4" fill="#8b949e"/>
+
+          <!-- Term 7 Yellow -> 47k -> GPIO 4 -->
+          <line x1="264" y1="329" x2="413" y2="329" stroke="#e3b341" stroke-width="2.8" marker-end="url(#arr-yel)"/>
+          <line x1="620" y1="329" x2="772" y2="329" stroke="#e3b341" stroke-width="2.8" marker-end="url(#arr-yel)"/>
+
+          <!-- Term 6 Green split -> 47k Monitor (GPIO 10) AND 2N3904 Collector -->
+          <line x1="264" y1="422" x2="318" y2="422" stroke="#3fb950" stroke-width="2.8"/>
+          <circle cx="318" cy="422" r="4.5" fill="#3fb950"/>
+          <!-- Branch A up to 47k Monitor -->
+          <path d="M318,422 L318,392 L413,392" fill="none" stroke="#3fb950" stroke-width="2.6" marker-end="url(#arr-grn)"/>
+          <line x1="620" y1="392" x2="772" y2="392" stroke="#3fb950" stroke-width="2.6" marker-end="url(#arr-grn)"/>
+          <!-- Branch B down to 2N3904 Collector -->
+          <path d="M380,465 L318,465 L318,422" fill="none" stroke="#3fb950" stroke-width="2.6"/>
+
+          <!-- GPIO 5 TX -> 1k -> 2N3904 Base -->
+          <line x1="774" y1="458" x2="657" y2="458" stroke="#58a6ff" stroke-width="2.8" marker-end="url(#arr-blu)"/>
+          <text x="715" y="450" text-anchor="middle" fill="#79c0ff" font-size="10.5" font-weight="700">1k&Omega; Base</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>2N3904 Transistor Pinout (Flat Face Toward You)</h2>
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+          <svg viewBox="0 0 230 175" style="width:210px;height:auto;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+            <path d="M55,28 L175,28 L175,78 C175,92 55,92 55,78 Z" fill="#21262d" stroke="#79c0ff" stroke-width="2"/>
+            <line x1="55" y1="28" x2="175" y2="28" stroke="#e6edf3" stroke-width="3"/>
+            <text x="115" y="54" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">2N3904</text>
+            <text x="115" y="70" text-anchor="middle" fill="#8b949e" font-size="10">FLAT FACE FRONT</text>
+            <line x1="75" y1="86" x2="75" y2="142" stroke="#8b949e" stroke-width="4"/>
+            <line x1="115" y1="88" x2="115" y2="142" stroke="#58a6ff" stroke-width="4"/>
+            <line x1="155" y1="86" x2="155" y2="142" stroke="#3fb950" stroke-width="4"/>
+            <text x="75" y="158" text-anchor="middle" fill="#e6edf3" font-size="11.5" font-weight="700">1: E</text>
+            <text x="75" y="171" text-anchor="middle" fill="#8b949e" font-size="10">GND</text>
+            <text x="115" y="158" text-anchor="middle" fill="#79c0ff" font-size="11.5" font-weight="700">2: B</text>
+            <text x="115" y="171" text-anchor="middle" fill="#79c0ff" font-size="10">1k&Omega;&rarr;GPIO5</text>
+            <text x="155" y="158" text-anchor="middle" fill="#7ee787" font-size="11.5" font-weight="700">3: C</text>
+            <text x="155" y="171" text-anchor="middle" fill="#7ee787" font-size="10">T6 Green</text>
+          </svg>
+          <div style="flex:1;min-width:190px;font-size:0.85rem">
+            <p style="margin-top:0">Hold the <strong>2N3904</strong> with the <strong>flat plastic face pointing at you</strong> and the 3 metal legs pointing down:</p>
+            <ul style="padding-left:18px;margin:6px 0">
+              <li><strong>Left (Pin 1 &mdash; Emitter):</strong> Common <code>GND</code> (VISTA Term 4)</li>
+              <li><strong>Middle (Pin 2 &mdash; Base):</strong> <code>1k&Omega;</code> resistor &rarr; ESP32 <code>GPIO 5</code></li>
+              <li><strong>Right (Pin 3 &mdash; Collector):</strong> Direct to VISTA <code>Term 6 (Green)</code></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>WS2812 LED Diagnostics (GPIO 8) &amp; Build Order</h2>
+        <table>
+          <thead><tr><th>LED Color</th><th>Meaning</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td><span class="pill blue">Flashing Blue (1 Hz)</span></td><td>No ECP frames seen</td><td>Check Yellow wire (<code>Term 7 &rarr; 47k&Omega; &rarr; GPIO 4</code>) &amp; Common <code>GND</code></td></tr>
+            <tr><td><span class="pill ok">Solid 50% Green</span></td><td>ECP Bus Synced</td><td>Valid <code>F7</code>/<code>F6</code> frames decoding cleanly at <code>4800 8E2</code></td></tr>
+            <tr><td><span class="pill bad">Flashing Red (4 Hz)</span></td><td>Bus / Parity / Collision</td><td>Verify <code>invert_rx=false</code>, <code>invert_tx=true</code>, and <code>2N3904</code> E/B/C orientation</td></tr>
+          </tbody>
+        </table>
+        <p style="font-size:0.82rem;color:var(--muted);margin:10px 0 0">
+          <strong>Tip:</strong> Test ECP decoding safely over USB power first (connect only <code>Term 4 GND</code> + <code>Term 7 &rarr; 47k&Omega; &rarr; GPIO 4</code>) before connecting <code>5V</code> buck power or <code>Term 6</code> TX!
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="border:none;margin:0;padding:0">Interactive Wire-by-Wire Bench Checklist</h2>
+        <button class="btn" onclick="resetWireChecks()">Clear Checkmarks</button>
+      </div>
+      <table style="margin-top:8px">
+        <thead>
+          <tr><th>Done</th><th>Step</th><th>From (Panel / Stage)</th><th>Inline Part</th><th>To (ESP32-C6 / Stage)</th><th>Notes / Polarity</th></tr>
+        </thead>
+        <tbody id="wire-checklist">
+          <tr><td><input type="checkbox" data-wire="w1" onchange="saveWireChecks()"></td><td><strong>1</strong></td><td>VISTA <strong>Term 4</strong> (<code>AUX &minus;</code> Black)</td><td>Direct wire</td><td>LM2596 <code>IN&minus;</code></td><td>Common DC Ground</td></tr>
+          <tr><td><input type="checkbox" data-wire="w2" onchange="saveWireChecks()"></td><td><strong>2</strong></td><td>VISTA <strong>Term 5</strong> (<code>AUX +</code> Red)</td><td>Direct wire</td><td>LM2596 <code>IN+</code></td><td>+12V&ndash;13.8V DC input; <strong>trim OUT+ to 5.00V now!</strong></td></tr>
+          <tr><td><input type="checkbox" data-wire="w3" onchange="saveWireChecks()"></td><td><strong>3</strong></td><td>LM2596 <code>OUT&minus;</code></td><td>Common GND bus</td><td>ESP32-C6 <code>GND</code> + 2N3904 <code>Pin 1 (E)</code></td><td>Tie all grounds together before powering</td></tr>
+          <tr><td><input type="checkbox" data-wire="w4" onchange="saveWireChecks()"></td><td><strong>4</strong></td><td>VISTA <strong>Term 7</strong> (<code>Yellow</code>)</td><td><strong>1&times; 47k&Omega;</strong> resistor</td><td>ESP32-C6 <code>GPIO 4</code> (ECP RX)</td><td>Panel TX data out (<code>invert_rx = false</code>)</td></tr>
+          <tr><td><input type="checkbox" data-wire="w5" onchange="saveWireChecks()"></td><td><strong>5</strong></td><td>VISTA <strong>Term 6</strong> (<code>Green</code>)</td><td><strong>1&times; 47k&Omega;</strong> resistor</td><td>ESP32-C6 <code>GPIO 10</code> (Monitor)</td><td>Sniffs physical/ADT keypad keypresses</td></tr>
+          <tr><td><input type="checkbox" data-wire="w6" onchange="saveWireChecks()"></td><td><strong>6</strong></td><td>ESP32-C6 <code>GPIO 5</code> (ECP TX)</td><td><strong>1&times; 1k&Omega;</strong> resistor</td><td>2N3904 <code>Pin 2 (Base)</code></td><td>Hardware UART TX inverted (<code>invert_tx = true</code>)</td></tr>
+          <tr><td><input type="checkbox" data-wire="w7" onchange="saveWireChecks()"></td><td><strong>7</strong></td><td>2N3904 <code>Pin 3 (Collector)</code></td><td>Direct wire</td><td>VISTA <strong>Term 6</strong> (<code>Green</code>)</td><td>Open-collector pull-down on keypad TX line</td></tr>
+          <tr><td><input type="checkbox" data-wire="w8" onchange="saveWireChecks()"></td><td><strong>8</strong></td><td>ESP32-C6 <code>GPIO 6</code> (Reboot)</td><td>Direct wire</td><td>5V Relay <code>IN</code> (<code>COM/NC</code> on Panel Power)</td><td>Optional power-cycle trigger for 50s <code>*+#</code> entry</td></tr>
+          <tr><td><input type="checkbox" data-wire="w9" onchange="saveWireChecks()"></td><td><strong>9</strong></td><td>LM2596 <code>OUT+</code> (<strong>Verified 5.00V</strong>)</td><td>Direct wire</td><td>ESP32-C6 <code>5V</code></td><td>Connect last after confirming 5.00V on meter</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
 </main>
 
 <div class="toast" id="toast"></div>
@@ -437,12 +714,24 @@ function notify(msg) {
 }
 
 function openTab(name, btn) {
+  const sec = document.getElementById('tab-' + name);
+  if (!sec) return;
   document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
-  document.getElementById('tab-' + name).classList.add('active');
-  if (btn) btn.classList.add('active');
+  sec.classList.add('active');
+  if (btn) {
+    btn.classList.add('active');
+  } else {
+    document.querySelectorAll('nav button').forEach(b => {
+      if ((b.getAttribute('onclick') || '').includes("'" + name + "'")) b.classList.add('active');
+    });
+  }
+  if (location.hash !== '#' + name && !(name === 'dash' && !location.hash)) {
+    history.replaceState(null, '', '#' + name);
+  }
   if (name === 'history') loadHistory();
   if (name === 'dump') loadFunctionDump();
+  if (name === 'backup') loadConfigBackup();
 }
 
 function copyMac() {
@@ -463,6 +752,19 @@ async function fetchStatus() {
     document.getElementById('setup-hostname').textContent = d.network.hostname;
     document.getElementById('lbl-kp-addr').textContent = d.config.keypad_addr;
     document.getElementById('lbl-reb-pin').textContent = d.config.reboot_pin;
+    const pinIds = {
+      'svg-rx-pin': d.config.rx_pin,
+      'svg-tx-pin': d.config.tx_pin,
+      'svg-tx-pin2': d.config.tx_pin,
+      'svg-mon-pin': d.config.monitor_pin,
+      'svg-led-pin': d.config.led_pin,
+      'svg-reb-pin': d.config.reboot_pin
+    };
+    Object.entries(pinIds).forEach(([id, val]) => {
+      const el = document.getElementById(id);
+      if (el && val !== undefined) el.textContent = val;
+    });
+    if (d.config.crc32) document.getElementById('lbl-cfg-crc').textContent = d.config.crc32;
 
     document.getElementById('lcd-screen').textContent =
       (d.panel.line1 || '').padEnd(16, ' ') + '\n' + (d.panel.line2 || '').padEnd(16, ' ');
@@ -513,6 +815,12 @@ async function fetchStatus() {
       document.getElementById('mqtt-port').value = d.mqtt.port || 1883;
       document.getElementById('mqtt-user').value = d.mqtt.user || '';
       document.getElementById('mqtt-prefix').value = d.mqtt.prefix || 'adthack';
+      // When connected via provisioning AP ("adt-hack") before home Wi-Fi is configured,
+      // open the Wi-Fi & Network Setup tab automatically so settings are front-and-center.
+      if (d.network.ap_active && !d.network.sta_connected && !window._apAutoTabDone) {
+        window._apAutoTabDone = true;
+        openTab('wifi', document.getElementById('nav-wifi'));
+      }
     }
   } catch (e) {}
 }
@@ -684,6 +992,92 @@ async function saveApiPass() {
   notify(j.message || 'API password updated');
 }
 
+async function loadConfigBackup() {
+  const r = await fetch('/api/config/backup');
+  const txt = await r.text();
+  document.getElementById('backup-preview').value = txt;
+}
+
+function copyConfigBackup() {
+  const txt = document.getElementById('backup-preview').value;
+  navigator.clipboard?.writeText(txt);
+  notify('Copied config backup JSON');
+}
+
+function onBackupFileSelected(inp) {
+  const f = inp.files && inp.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    document.getElementById('restore-json').value = String(reader.result || '');
+    notify('Loaded ' + f.name + ' (' + f.size + ' B)');
+  };
+  reader.readAsText(f);
+}
+
+async function restoreConfigBackup() {
+  const payload = document.getElementById('restore-json').value.trim();
+  if (!payload) { notify('Select a backup file or paste backup JSON first'); return; }
+  const reboot = document.getElementById('restore-reboot').checked ? '1' : '0';
+  const r = await fetch('/api/config/restore?reboot=' + reboot, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: payload
+  });
+  const j = await r.json();
+  const st = document.getElementById('restore-status');
+  if (j.ok) {
+    st.style.color = '#7ee787';
+    st.textContent = `Restored OK (CRC32 ${j.crc32}, Hostname ${j.hostname}, Keypad ${j.keypad_addr})`;
+    window._cfgLoaded = false;
+    notify(j.message || 'Config restored');
+    if (!j.rebooting_mcu) { fetchStatus(); loadConfigBackup(); }
+  } else {
+    st.style.color = '#ffa198';
+    st.textContent = 'Restore rejected: ' + (j.error || 'validation error');
+    notify('Restore failed: ' + (j.error || 'invalid backup'));
+  }
+}
+
+async function resetFactoryConfig() {
+  const r = await fetch('/api/config/reset', {method: 'POST'});
+  const j = await r.json();
+  window._cfgLoaded = false;
+  notify(j.message || 'Factory defaults restored');
+  fetchStatus();
+  loadConfigBackup();
+}
+function saveWireChecks() {
+  const state = {};
+  document.querySelectorAll('#wire-checklist input[type="checkbox"]').forEach(cb => {
+    state[cb.dataset.wire] = cb.checked;
+  });
+  try { localStorage.setItem('adthack_wire_checks', JSON.stringify(state)); } catch (e) {}
+}
+
+function loadWireChecks() {
+  try {
+    const state = JSON.parse(localStorage.getItem('adthack_wire_checks') || '{}');
+    document.querySelectorAll('#wire-checklist input[type="checkbox"]').forEach(cb => {
+      if (state[cb.dataset.wire]) cb.checked = true;
+    });
+  } catch (e) {}
+}
+
+function resetWireChecks() {
+  document.querySelectorAll('#wire-checklist input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+  try { localStorage.removeItem('adthack_wire_checks'); } catch (e) {}
+  notify('Wiring checklist cleared');
+}
+
+loadWireChecks();
+if (location.pathname === '/wiring' || location.hash === '#wiring') {
+  window._apAutoTabDone = true;
+  openTab('wiring', document.getElementById('nav-wiring'));
+} else if (location.hash && location.hash.length > 1) {
+  window._apAutoTabDone = true;
+  openTab(location.hash.substring(1));
+}
 fetchStatus();
 setInterval(fetchStatus, 1500);
 </script>

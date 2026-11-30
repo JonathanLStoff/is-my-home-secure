@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to VISTA-20P & ADT ECP Bridge",
+        "description": "Enter the IP address or mDNS hostname (adthack.local) and API password configured on your ESP32-C6 bridge.",
+        "data": {
+          "host": "Host or IP Address",
+          "port": "HTTP Port",
+          "api_password": "API Password"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "Discovered VISTA ECP Bridge ({hostname})",
+        "description": "Confirm setup for {hostname} at {host}:{port} and enter its API password.",
+        "data": {
+          "api_password": "API Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to http://<host>:<port>/api/status",
+      "invalid_auth": "Invalid API password (X-API-Password rejected)",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This VISTA ECP Bridge is already configured"
+    }
+  }
+}

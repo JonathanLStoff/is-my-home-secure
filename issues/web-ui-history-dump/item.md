@@ -1,9 +1,11 @@
 ---
-status: in-progress
-type: feature
-priority: normal
 created: 2026-11-29
 updated: 2026-11-29
+closed: 2026-11-29
+closed_by: agent
+type: feature
+status: done
+priority: normal
 epic: '@vista-esp-bridge'
 ---
 
@@ -33,14 +35,20 @@ Build a responsive embedded web application served on port 8080 (`http://adthack
      - Inferred peripheral and Command 7" metadata.
 
 ## Acceptance Criteria
-- [ ] Web UI loads on port 8080 without requiring login credentials.
-- [ ] MAC address is prominently shown on the setup screen.
-- [ ] Signal history buffer operates under 1MB and can be viewed and downloaded.
-- [ ] Dedicated "Reboot Panel" button triggers the power-cycle routine.
-- [ ] Complete function dump report is viewable in browser and downloadable to a local file.
+- [x] Web UI loads on port 8080 without requiring login credentials.
+- [x] MAC address is prominently shown on the setup screen.
+- [x] Signal history buffer operates under 1MB and can be viewed and downloaded.
+- [x] Dedicated "Reboot Panel" button triggers the power-cycle routine.
+- [x] Complete function dump report is viewable in browser and downloadable to a local file.
 
 ## Comments
 
 ### 2026-11-29T19:06:55Z · @agent
 
 Session handoff — implementation started. web_ui.h/web_server.h provide the port-8080 responsive dashboard, setup form, live/status/history views, virtual keypad hooks, reboot controls, function-dump UI, and JSON/TXT/JSON-HMTL downloads. Signal history is intended as an in-memory ring. Missing/required follow-up: implement and test persistent configuration backup/restore, add /api/config/backup download and /api/config/restore upload, add browser export/import controls, and add serial commands to print/download and restore the backup. The local panel remains no-login; API/password auth behavior needs validation.
+
+## Resolution
+
+### 2026-11-29T20:11:59Z · @agent
+
+Completed port-8080 embedded Web UI and REST API including <1MB SRAM signal history ring (.json/.txt downloads), prominent STA/AP MAC display, virtual keypad, reboot/installer-recovery controls, downloadable JSON/HTML function dump, and persistent NVS Backup & Restore tab (/api/config/backup, /api/config/restore, /api/config/reset with CRC32 validation). Compiled and flashed to ESP32-C6 (serving at http://192.168.4.1:8080 on AP adt-hack).

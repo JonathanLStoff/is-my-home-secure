@@ -14,8 +14,10 @@ void copySafe(char* dst, size_t dst_size, const char* src) {
     dst[0] = '\0';
     return;
   }
-  strncpy(dst, src, dst_size - 1);
-  dst[dst_size - 1] = '\0';
+  size_t n = strlen(src);
+  if (n >= dst_size) n = dst_size - 1;
+  memcpy(dst, src, n);
+  dst[n] = '\0';
 }
 
 bool containsCaseInsensitive(const char* haystack, const char* needle) {
@@ -154,8 +156,22 @@ bool EcpEngine::charToKeycode(char c, uint8_t& out_code) {
     case '#':
       out_code = 0x0B;
       return true;
-    case '!':  // Simultaneous '*' + '#' installer recovery chord
+    case '!':  // Simultaneous '*' + '#' installer recovery chord (Keypair B)
+    case 'M':
+    case 'm':
+      out_code = 0x0D;
+      return true;
+    case 'F':  // '*' + '1' Fire chord (Keypair A)
+    case 'f':
       out_code = 0x0C;
+      return true;
+    case 'P':  // '#' + '3' Police/Panic chord (Keypair C)
+    case 'p':
+      out_code = 0x0E;
+      return true;
+    case 'G':
+    case 'g':
+      out_code = 0x0F;
       return true;
     case 'A':
     case 'a':
@@ -260,10 +276,24 @@ bool EcpEngine::feedRxByte(uint8_t byte, uint32_t now_ms) {
       rx_frame_start_ms_ = now_ms;
       return false;
     }
-    if (byte == 0xF8 || byte == 0xF9 || byte == 0xFA || byte == 0xFB) {
+    if (byte == 0xF0) {
       rx_buf_[0] = byte;
       rx_len_ = 1;
-      rx_expected_ = 7;  // Poll/expander header + payload
+      rx_expected_ = 2;
+      rx_frame_start_ms_ = now_ms;
+      return false;
+    }
+    if (byte == 0xFB) {
+      rx_buf_[0] = byte;
+      rx_len_ = 1;
+      rx_expected_ = 5;  // 5881 RF supervision/sensor frame (5 bytes)
+      rx_frame_start_ms_ = now_ms;
+      return false;
+    }
+    if (byte == 0xF8 || byte == 0xF9 || byte == 0xFA) {
+      rx_buf_[0] = byte;
+      rx_len_ = 1;
+      rx_expected_ = 0;  // Determined dynamically from header bytes
       rx_frame_start_ms_ = now_ms;
       return false;
     }
@@ -285,6 +315,19 @@ bool EcpEngine::feedRxByte(uint8_t byte, uint32_t now_ms) {
       return false;
     }
     rx_expected_ = payload_len + 2;
+  }
+  if ((rx_buf_[0] == 0xF8 || rx_buf_[0] == 0xF9) && rx_len_ == 3) {
+    size_t payload_len = rx_buf_[2];
+    if (payload_len > 48) {
+      resetRxParser();
+      return false;
+    }
+    rx_expected_ = 3 + payload_len;
+  } else if (rx_buf_[0] == 0xFA && rx_len_ == 5) {
+    // 0xFA expander frames are 6 bytes, or 7 bytes when extended relay/cmd bit is set
+    bool extra = ((rx_buf_[2] & 0x01U) != 0) || (rx_buf_[4] == 0x00) ||
+                 (rx_buf_[4] == 0x0D);
+    rx_expected_ = extra ? 7 : 6;
   }
 
   // 0xF6 <addr> poll complete
@@ -384,28 +427,34 @@ void EcpEngine::parseF7Frame(const uint8_t* buf, size_t len, uint32_t now_ms) {
   state_.beep_mode = buf[6] & 0x07;
   state_.armed_night = (buf[6] & 0x10) != 0;
 
-  // Byte 7 status bitmask
+  // Byte 7 & Byte 8 status bitmasks (Honeywell VISTA-20P ECP F7 specification)
   uint8_t b7 = buf[7];
   uint8_t b8 = buf[8];
   state_.armed_stay = (b7 & 0x80) != 0;
   state_.low_battery = (b7 & 0x40) != 0;
-  bool fire_bit = (b7 & 0x20) != 0;
+  bool fire_zone_bit = (b7 & 0x20) != 0;
   state_.ready = (b7 & 0x10) != 0;
-  state_.armed_away = (b7 & 0x04) != 0;
-  state_.armed_instant = (b7 & 0x02) != 0;
-  state_.check_trouble = (b7 & 0x01) != 0;
+  bool system_flag = (b7 & 0x04) != 0;
+  state_.check_trouble = (b7 & 0x02) != 0;
+  bool fire_bit = (b7 & 0x01) != 0;
 
-  // Byte 8 status bitmask
-  state_.fire_alarm = (b8 & 0x80) != 0 || fire_bit;
-  bool alarm_bit = (b8 & 0x40) != 0 || (b8 & 0x02) != 0 || (state_.beep_mode == 7);
+  state_.armed_instant = (b8 & 0x80) != 0;
+  state_.in_programming = (b8 & 0x40) != 0;
   state_.chime = (b8 & 0x20) != 0;
   state_.bypass_active = (b8 & 0x10) != 0;
   state_.ac_power = (b8 & 0x08) != 0;
-  state_.entry_exit_delay = (b8 & 0x01) != 0;
-  state_.triggered = alarm_bit || state_.fire_alarm;
+  state_.armed_away = (b8 & 0x04) != 0;
+  bool zone_alarm = !system_flag && ((b8 & 0x02) != 0);
+  bool in_alarm = (b8 & 0x01) != 0;
 
-  state_.prompt_pos = buf[9];
+  state_.fire_alarm = fire_bit || fire_zone_bit;
+  state_.entry_exit_delay =
+      (state_.armed_away || state_.armed_stay) &&
+      (state_.beep_mode >= 1 && state_.beep_mode <= 3);
+  state_.triggered = in_alarm || zone_alarm || state_.fire_alarm ||
+                     (state_.beep_mode == 7);
 
+  state_.prompt_pos = buf[10];
   // Bytes 12..27 = Line 1, Bytes 28..43 = Line 2 (mask bit 7 cursor/attr)
   for (size_t i = 0; i < 16; ++i) {
     uint8_t c1 = buf[12 + i] & 0x7F;
@@ -422,20 +471,42 @@ void EcpEngine::parseF7Frame(const uint8_t* buf, size_t len, uint32_t now_ms) {
       !(state_.armed_away || state_.armed_stay || state_.armed_night ||
         state_.armed_instant);
 
-  // If system reports READY, clear open state on all non-bypassed zones
-  if (state_.ready) {
-    for (size_t i = 0; i < kMaxZones; ++i) {
-      if (zones_[i].open) {
-        zones_[i].open = false;
-        zones_[i].last_change_ms = now_ms;
-        emitEvent("zone_change", static_cast<int>(i + 1));
-      }
+  // Reconcile cleared system-wide flags back onto tracked zones
+  for (size_t i = 0; i < kMaxZones; ++i) {
+    bool z_changed = false;
+    if (state_.ready && zones_[i].open) {
+      zones_[i].open = false;
+      z_changed = true;
     }
-  } else if (!state_.in_programming && state_.numeric_code > 0) {
+    if (!state_.check_trouble && zones_[i].check) {
+      zones_[i].check = false;
+      z_changed = true;
+    }
+    if (!state_.bypass_active && zones_[i].bypass) {
+      zones_[i].bypass = false;
+      z_changed = true;
+    }
+    if (!state_.triggered && zones_[i].alarm) {
+      zones_[i].alarm = false;
+      z_changed = true;
+    }
+    // Age out multi-zone open flags if panel is actively cycling F7 faults without this zone
+    if (!state_.ready && zones_[i].open && zones_[i].last_seen_open_ms > 0 &&
+        (now_ms - zones_[i].last_seen_open_ms) > 15000) {
+      zones_[i].open = false;
+      z_changed = true;
+    }
+    if (z_changed) {
+      zones_[i].last_change_ms = now_ms;
+      emitEvent("zone_change", static_cast<int>(i + 1));
+    }
+  }
+
+  if (!state_.ready && !state_.in_programming && state_.numeric_code > 0) {
     uint8_t z = bcdOrByteToZone(state_.numeric_code);
     if (z >= 1 && z <= kMaxZones) {
       bool is_fault = !state_.armed_away && !state_.armed_stay &&
-                      !state_.check_trouble && !state_.triggered;
+                      !state_.check_trouble && !state_.triggered && !system_flag;
       if (is_fault || state_.check_trouble || state_.triggered ||
           state_.bypass_active) {
         updateZoneFault(z,
@@ -571,10 +642,15 @@ void EcpEngine::parseDisplayTextInsights(const char* l1, const char* l2,
         last_readback_step_ms_ = now_ms;
 
         if (state_.installer_digit_count == 4) {
-          snprintf(state_.captured_installer_code,
-                   sizeof(state_.captured_installer_code), "%u%u%u%u",
-                   state_.installer_digits[0], state_.installer_digits[1],
-                   state_.installer_digits[2], state_.installer_digits[3]);
+          state_.captured_installer_code[0] =
+              static_cast<char>('0' + (state_.installer_digits[0] % 10U));
+          state_.captured_installer_code[1] =
+              static_cast<char>('0' + (state_.installer_digits[1] % 10U));
+          state_.captured_installer_code[2] =
+              static_cast<char>('0' + (state_.installer_digits[2] % 10U));
+          state_.captured_installer_code[3] =
+              static_cast<char>('0' + (state_.installer_digits[3] % 10U));
+          state_.captured_installer_code[4] = '\0';
           state_.installer_readback_active = false;
           char msg[96];
           snprintf(msg, sizeof(msg),
@@ -687,7 +763,7 @@ void EcpEngine::feedMonitorByte(uint8_t byte, uint32_t now_ms) {
               keys_str[ki++] = '*';
             else if (kc == 0x0B)
               keys_str[ki++] = '#';
-            else if (kc == 0x0C)
+            else if (kc == 0x0D || kc == 0x0C)
               keys_str[ki++] = '!';
             else
               keys_str[ki++] = '?';
@@ -721,6 +797,9 @@ void EcpEngine::updateZoneFault(uint8_t zone_num, bool open, bool check,
   }
   z.seen = true;
   z.open = open;
+  if (open) {
+    z.last_seen_open_ms = now_ms;
+  }
   z.check = check;
   z.bypass = bypass;
   z.alarm = alarm;

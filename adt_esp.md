@@ -1,5 +1,7 @@
 # Project Specification: ESP32-C6 VISTA-20P & ADT Panel ECP Bus Bridge
 
+> **Quick Bench Reference:** See **[`wiring.md`](./wiring.md)** (and [`wiring.svg`](./wiring.svg)) for the GitHub-rendered wire-by-wire flowchart, `2N3904` pinout, and interactive checklist (also served live on the ESP32-C6 at `http://adthack.local:8080/wiring`).
+
 ## 1. System Overview & Topology
 
 This project implements a standalone **ESP32-C6** hardware bridge and local security controller interfacing directly with a **Honeywell / Ademco VISTA-20P** brain board (`SAVS20P5`, PCB `D45203131`, firmware revision `WA3000-9.12`) over its 4-wire 12V **ECP (Enhanced Console Protocol)** keypad bus.
@@ -54,7 +56,7 @@ Instead of a static ESPHome configuration, the ESP32-C6 runs **standalone C++17 
 The VISTA-20P ECP bus operates at `12.0V–13.8V` while the ESP32-C6 is strictly `3.3V` logic.
 * **Receive & Monitor (`GPIO 4`, `GPIO 10`):** Use single inline `47kΩ` current-limiting resistors, limiting ESP32-C6 ESD clamp current to $\approx 0.22\text{ mA}$ at $13.8\text{ V}$ while preserving standard non-inverted logic polarity (`+12V` idle = `HIGH`, `0V` start bit = `LOW`).
 * **Transmit (`GPIO 5`):** Drives a `2N3904` NPN open-collector transistor through a `1kΩ` base resistor to pull VISTA Terminal 6 (`Green`) to `GND` without back-feeding 12V into the MCU. Because the NPN stage inverts logic, `GPIO 5` is configured with **hardware UART TX inversion** (`GPIO 5 LOW` at idle keeps the transistor OFF and the bus at `+12V`; `GPIO 5 HIGH` pulls the bus `LOW`).
-* **Panel Power-Cycle Circuit (`GPIO 6`):** Drives a 3.3V-compatible transistor/optoisolated 5V SPDT relay module whose **Normally Closed (`NC`)** contact is wired in series with the panel power input (with backup battery disconnected or switched via dual-pole relay during maintenance). Triggering a reboot pulses `GPIO 6 HIGH` for `5000 ms`, opening power cleanly and restoring it so the ESP32-C6 can optionally inject the `*` + `#` (`0x0C`) installer recovery chord within Honeywell's 50-second power-up window.
+* **Panel Power-Cycle Circuit (`GPIO 6`):** Drives a 3.3V-compatible transistor/optoisolated 5V SPDT relay module whose **Normally Closed (`NC`)** contact is wired in series with the panel power input (with backup battery disconnected or switched via dual-pole relay during maintenance). Triggering a reboot pulses `GPIO 6 HIGH` for `5000 ms`, opening power cleanly and restoring it so the ESP32-C6 can optionally inject the `*` + `#` (`0x0D` Keypair B) installer recovery chord within Honeywell's 50-second power-up window.
 
 ### Complete Pinout Table
 
@@ -130,7 +132,7 @@ The primary web UI is served at **`http://adthack.local:8080/`** with **no login
    * Records millisecond uptime/epoch timestamp, direction (`RX`, `TX`, `MON`, `SYS`, `ERR`), packet type (`F7`, `F6`, `F2`, `FA`, `KEY`, `FAULT`), raw hex bytes, and decoded summary (LCD lines, status flags, zone transitions, keypresses).
    * Interactive live viewer with text/type filtering, pause/auto-scroll, clear, and one-click **`.json`** and **`.txt`** file downloads (`/api/history?format=json` and `/api/history?format=txt`).
 3. **Hardware Controls & Virtual Keypad:**
-   * **Reboot Panel** button (`POST /api/reboot`) triggering the `GPIO 6` power-cycle relay, plus a **Reboot + `*`+`#` Installer Recovery** action that automatically transmits the `0x0C` (`*`+`#`) chord once ECP polling resumes after power-up.
+   * **Reboot Panel** button (`POST /api/reboot`) triggering the `GPIO 6` power-cycle relay, plus a **Reboot + `*`+`#` Installer Recovery** action that automatically transmits the `0x0D` (`*`+`#`) chord once ECP polling resumes after power-up.
    * Interactive **Virtual 6160 Keypad** (`0–9`, `*`, `#`, `*+#` chord, `Stay`, `Away`, `Disarm`, `Chime`, `Bypass`) injecting ECP keypad frames as virtual keypad address `17` (configurable `16–23`).
 4. **Function Dump Tool (`/api/function-dump`):**
    * Viewable directly in the browser UI and downloadable as standalone **`.json`** (`/api/function-dump?format=json`) or self-contained **`.html`** (`/api/function-dump?format=html`).
@@ -140,6 +142,10 @@ The primary web UI is served at **`http://adthack.local:8080/`** with **no login
      3. **Dialer Lockout & Call-Out Disablement:** One-click macros and instructions while in Installer Programming to clear primary/secondary central-station phone numbers (`*41*`, `*42*`), disable IP/GSM/LRR communicator (`*29 0`), and disable dynamic signaling/callout retries (`*49`, `*94*`) so offline testing never dials out or raises `FC` (`Comm Failure`) trouble.
      4. **Passcode Readback & Management:** Automated `#20` Installer Code readback parser (captures the 4 sequential two-digit display frames `00`–`09` emitted on `F7` LCD lines and reconstructs the 4-digit installer PIN), `*20 [NNNN]` installer code update, and `[Master] + 8 + [02..33] + [NNNN]` user code management.
      5. **Bus Inventory & ADT Command 7" Inferences:** Passive enumeration of active keypad/AUI addresses from `F7` address masks and `F6`/`F2` bus traffic, AC/Battery health, and inferred topology showing how the VISTA-20P board supplies auxiliary power and wired-zone loops to the ADT Command 7" takeover environment.
+5. **Persistent Configuration Backup & Restore (`/api/config/backup`, `/api/config/restore`):**
+   * All Wi-Fi, mDNS hostname, API password, ECP pin/polarity, relay pulse, and MQTT settings are stored in NVS (`vista_cfg`) alongside a redundant **CRC32-verified** JSON snapshot (`vista_ecp_bridge_config_v1`) for automatic self-healing across restarts.
+   * **Web UI Backup & Restore Tab:** One-click `.json` download (`/api/config/backup?download=1`), live JSON preview, file/paste restore with strict CRC32 & schema verification (`POST /api/config/restore`), and factory defaults reset (`POST /api/config/reset`).
+   * **Dual-USB Serial CLI (`115200` baud on both `UART0` and native `USB` ports):** Supports `STATUS`, `BACKUP` (`CONFIG EXPORT`), `RESTORE <json>` (`CONFIG IMPORT <json>`), `CONFIG RESET`, `KEYPAD <keys>`, `PANEL_REBOOT`, and `REBOOT`.
 
 ---
 
@@ -149,7 +155,7 @@ If the existing ADT installer code (commonly `6321` on ADT panels or `4112` Hone
 
 1. **Enter Installer Programming via 50-Second Power-Up Backdoor:**
    * Disconnect backup battery lead (or switch both AC and battery through the reboot relay) and click **Reboot Panel** (or **Reboot + Auto `*`+`#`** in the Web UI).
-   * Within **50 seconds** of power restoration, hold **`*` and `#` simultaneously** on the keypad (or send the ECP `0x0C` chord from the Web UI).
+   * Within **50 seconds** of power restoration, hold **`*` and `#` simultaneously** on the keypad (or send the ECP `0x0D` chord from the Web UI).
    * Unless locked out via `*98`, the panel enters Installer Programming and displays **`20`** (`Installer Code`) on the alpha prompt.
 2. **Read Back Current Installer Code (`#20`):**
    * Press **`#` `2` `0`**. The panel steps through the 4 digits one at a time as two-digit numbers (`06` $\rightarrow$ `03` $\rightarrow$ `02` $\rightarrow$ `01` = `6321`), which the bridge automatically logs and decodes in the Function Dump & Signal History.
@@ -191,3 +197,17 @@ Provides direct local HTTP communication (`http://<ip>:8080`) with **zero depend
   * `binary_sensor`: Per-zone contact/motion fault sensors (Zones `1–8` defaults + any active discovered expansion zones `9–64`) plus `AC Power` and `ECP Bus Sync` connectivity sensors.
   * `sensor`: `Keypad Line 1`, `Keypad Line 2`, `System Trouble`, `Chime Status`, and `Last Installer Code Readback`.
   * `button`: `Reboot Panel` (`POST /api/reboot`) and `Dump Functions` (`GET /api/function-dump?format=json`, firing a `vista_ecp_bridge_function_dump` event & updating diagnostic attributes).
+
+---
+
+## 9. Build, Test & Flash (`Makefile`)
+
+```bash
+make test          # Run host C++17 ECP/backup unit tests + Home Assistant Python tests
+make build         # Compile ESP32-C6 firmware into build/esp32c6/
+make flash         # Auto-detect ESP32 USB port, flash (with --no-stub fallback), and verify boot
+make flash-nostub  # Force --no-stub upload @ 115200 baud (bypasses USB-UART stub RAM checksum 0107)
+make monitor       # Open 115200-baud interactive serial console
+make backup        # Export persistent NVS config backup to backup/adthack-config-backup.json
+make restore       # Restore NVS config backup from backup/adthack-config-backup.json
+```

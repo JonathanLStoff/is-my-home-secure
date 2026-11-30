@@ -34,6 +34,7 @@ class BridgeWebServer {
     server_.collectHeaders(kHeaderKeys, 2);
 
     server_.on("/", HTTP_GET, [this]() { handleRoot(); });
+    server_.on("/wiring", HTTP_GET, [this]() { handleRoot(); });
     server_.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
     server_.on("/api/command", HTTP_POST, [this]() { handleCommand(); });
     server_.on("/api/reboot", HTTP_POST, [this]() { handleReboot(); });
@@ -51,6 +52,14 @@ class BridgeWebServer {
                [this]() { handleSaveHardware(); });
     server_.on("/api/config/mqtt", HTTP_POST, [this]() { handleSaveMqtt(); });
     server_.on("/api/config/auth", HTTP_POST, [this]() { handleSaveAuth(); });
+    server_.on("/api/config/backup", HTTP_GET,
+               [this]() { handleConfigBackup(); });
+    server_.on(
+        "/api/config/restore", HTTP_POST,
+        [this]() { handleConfigRestoreComplete(); },
+        [this]() { handleConfigRestoreUpload(); });
+    server_.on("/api/config/reset", HTTP_POST,
+               [this]() { handleConfigReset(); });
 
     // Captive portal helper routes on port 8080
     server_.onNotFound([this]() {
@@ -62,7 +71,14 @@ class BridgeWebServer {
     Serial.println("[HTTP] Web UI & API server listening on port 8080");
   }
 
-  void poll() { server_.handleClient(); }
+  void poll() {
+    server_.handleClient();
+    if (pending_mcu_restart_ &&
+        static_cast<int32_t>(millis() - mcu_restart_at_ms_) >= 0) {
+      pending_mcu_restart_ = false;
+      ESP.restart();
+    }
+  }
 
  private:
   // Local browser UI requires no password; HA integration supplies X-API-Password or ?auth=1
@@ -193,6 +209,10 @@ class BridgeWebServer {
     cf["invert_rx"] = cfg_->invert_rx;
     cf["invert_tx"] = cfg_->invert_tx;
     cf["invert_mon"] = cfg_->invert_mon;
+    cf["ap_ssid"] = cfg_->ap_ssid;
+    char crc_hex[9];
+    formatCrc32Hex(computeConfigCrc32(*cfg_), crc_hex);
+    cf["crc32"] = crc_hex;
 
     String out;
     serializeJson(doc, out);
@@ -511,6 +531,11 @@ class BridgeWebServer {
   }
 
   void handleWifiScan() {
+    wifi_mode_t prev_mode = WiFi.getMode();
+    if (prev_mode == WIFI_AP) {
+      WiFi.mode(WIFI_AP_STA);
+      delay(50);
+    }
     int n = WiFi.scanNetworks(false, false);
     JsonDocument doc;
     JsonArray arr = doc["networks"].to<JsonArray>();
@@ -521,6 +546,9 @@ class BridgeWebServer {
       o["open"] = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
     }
     WiFi.scanDelete();
+    if (prev_mode == WIFI_AP && cfg_->wifi_ssid[0] == '\0') {
+      WiFi.mode(WIFI_AP);
+    }
     String out;
     serializeJson(doc, out);
     server_.send(200, "application/json", out);
@@ -538,9 +566,9 @@ class BridgeWebServer {
     const char* pass = doc["password"] | "";
     const char* host = doc["hostname"] | "adthack";
 
-    strncpy(cfg_->wifi_ssid, ssid, sizeof(cfg_->wifi_ssid) - 1);
-    strncpy(cfg_->wifi_password, pass, sizeof(cfg_->wifi_password) - 1);
-    strncpy(cfg_->hostname, host, sizeof(cfg_->hostname) - 1);
+    copyConfigStr(cfg_->wifi_ssid, sizeof(cfg_->wifi_ssid), ssid);
+    copyConfigStr(cfg_->wifi_password, sizeof(cfg_->wifi_password), pass);
+    copyConfigStr(cfg_->hostname, sizeof(cfg_->hostname), host);
     store_->save(*cfg_);
 
     server_.send(200, "application/json",
@@ -580,18 +608,18 @@ class BridgeWebServer {
     }
     cfg_->mqtt_enabled = doc["enabled"] | false;
     const char* host = doc["host"] | "";
-    strncpy(cfg_->mqtt_host, host, sizeof(cfg_->mqtt_host) - 1);
+    copyConfigStr(cfg_->mqtt_host, sizeof(cfg_->mqtt_host), host);
     cfg_->mqtt_port = doc["port"] | 1883;
     const char* user = doc["user"] | "";
-    strncpy(cfg_->mqtt_user, user, sizeof(cfg_->mqtt_user) - 1);
+    copyConfigStr(cfg_->mqtt_user, sizeof(cfg_->mqtt_user), user);
     if (doc["password"].is<const char*>()) {
       const char* pw = doc["password"];
       if (pw[0] != '\0') {
-        strncpy(cfg_->mqtt_password, pw, sizeof(cfg_->mqtt_password) - 1);
+        copyConfigStr(cfg_->mqtt_password, sizeof(cfg_->mqtt_password), pw);
       }
     }
     const char* pfx = doc["prefix"] | "adthack";
-    strncpy(cfg_->mqtt_prefix, pfx, sizeof(cfg_->mqtt_prefix) - 1);
+    copyConfigStr(cfg_->mqtt_prefix, sizeof(cfg_->mqtt_prefix), pfx);
     store_->save(*cfg_);
     mqtt_->reconfigure(*cfg_);
 
@@ -608,10 +636,124 @@ class BridgeWebServer {
       return;
     }
     const char* pw = doc["api_password"] | "";
-    strncpy(cfg_->api_password, pw, sizeof(cfg_->api_password) - 1);
+    copyConfigStr(cfg_->api_password, sizeof(cfg_->api_password), pw);
     store_->save(*cfg_);
     server_.send(200, "application/json",
                  "{\"ok\":true,\"message\":\"Home Assistant API password saved\"}");
+  }
+
+  void handleConfigBackup() {
+    if (!checkOptionalAuth()) return;
+    bool download = (server_.arg("download") == "1");
+    if (download) {
+      server_.sendHeader("Content-Disposition",
+                         "attachment; filename=\"adthack-config-backup.json\"",
+                         true);
+    }
+    char buf[1600];
+    serializeConfigBackup(*cfg_, net_ ? net_->staMac() : "", millis(), buf,
+                          sizeof(buf), true);
+    server_.send(200, "application/json", buf);
+  }
+
+  void handleConfigRestoreUpload() {
+    HTTPUpload& up = server_.upload();
+    if (up.status == UPLOAD_FILE_START) {
+      upload_buf_ = "";
+      upload_overflow_ = false;
+      upload_buf_.reserve(1600);
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+      if (upload_buf_.length() + up.currentSize <= 4096) {
+        upload_buf_.concat(reinterpret_cast<const char*>(up.buf),
+                           up.currentSize);
+      } else {
+        upload_overflow_ = true;
+      }
+    }
+  }
+
+  void handleConfigRestoreComplete() {
+    if (!checkOptionalAuth()) return;
+    if (upload_overflow_) {
+      upload_buf_ = "";
+      upload_overflow_ = false;
+      server_.send(413, "application/json",
+                   "{\"ok\":false,\"error\":\"backup_file_too_large\"}");
+      return;
+    }
+
+    String payload =
+        (upload_buf_.length() > 0) ? upload_buf_ : server_.arg("plain");
+    upload_buf_ = "";
+
+    char err[64] = "";
+    BridgeConfig updated = *cfg_;
+    bool strict_crc = (server_.arg("strict_crc") != "0");
+    if (!deserializeConfigBackup(payload.c_str(), payload.length(), updated,
+                                 err, sizeof(err), strict_crc)) {
+      JsonDocument eresp;
+      eresp["ok"] = false;
+      eresp["error"] = err;
+      String out;
+      serializeJson(eresp, out);
+      server_.send(400, "application/json", out);
+      return;
+    }
+
+    bool wifi_changed =
+        (strcmp(cfg_->wifi_ssid, updated.wifi_ssid) != 0) ||
+        (strcmp(cfg_->wifi_password, updated.wifi_password) != 0) ||
+        (strcmp(cfg_->hostname, updated.hostname) != 0);
+
+    *cfg_ = updated;
+    bool saved = store_->save(*cfg_);
+    if (led_) led_->setOrderGrb(cfg_->led_order_grb);
+    if (hw_) hw_->reconfigure(*cfg_);
+    if (mqtt_) mqtt_->reconfigure(*cfg_);
+
+    bool reboot_mcu = (server_.arg("reboot") == "1");
+    char crc_hex[9];
+    formatCrc32Hex(computeConfigCrc32(*cfg_), crc_hex);
+
+    JsonDocument resp;
+    resp["ok"] = saved;
+    resp["nvs_saved"] = saved;
+    resp["crc32"] = crc_hex;
+    resp["hostname"] = cfg_->hostname;
+    resp["wifi_ssid"] = cfg_->wifi_ssid;
+    resp["keypad_addr"] = cfg_->keypad_addr;
+    resp["rebooting_mcu"] = reboot_mcu;
+    resp["message"] = reboot_mcu
+                          ? "Configuration restored to NVS; restarting ESP32..."
+                          : "Configuration restored to NVS and applied live";
+    String out;
+    serializeJson(resp, out);
+    server_.send(saved ? 200 : 500, "application/json", out);
+
+    if (reboot_mcu) {
+      pending_mcu_restart_ = true;
+      mcu_restart_at_ms_ = millis() + 400;
+    } else if (wifi_changed && net_) {
+      delay(80);
+      net_->reconnectStation(*cfg_);
+    }
+  }
+
+  void handleConfigReset() {
+    if (!checkOptionalAuth()) return;
+    bool saved = store_->factoryReset(*cfg_);
+    if (led_) led_->setOrderGrb(cfg_->led_order_grb);
+    if (hw_) hw_->reconfigure(*cfg_);
+    if (mqtt_) mqtt_->reconfigure(*cfg_);
+    char crc_hex[9];
+    formatCrc32Hex(computeConfigCrc32(*cfg_), crc_hex);
+    JsonDocument resp;
+    resp["ok"] = saved;
+    resp["crc32"] = crc_hex;
+    resp["message"] = "Factory configuration defaults restored to NVS";
+    String out;
+    serializeJson(resp, out);
+    server_.send(saved ? 200 : 500, "application/json", out);
   }
 
   static void formatHex(const uint8_t* raw, size_t len, char* out,
@@ -633,6 +775,10 @@ class BridgeWebServer {
   NetworkManager* net_ = nullptr;
   MqttBus* mqtt_ = nullptr;
   StatusLed* led_ = nullptr;
+  String upload_buf_;
+  bool upload_overflow_ = false;
+  bool pending_mcu_restart_ = false;
+  uint32_t mcu_restart_at_ms_ = 0;
 };
 
 }  // namespace vista

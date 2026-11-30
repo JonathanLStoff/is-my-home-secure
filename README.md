@@ -4,6 +4,8 @@ A small, honest pentest harness for assessing an **ADT Command 7"** alarm panel
 (built on the Qolsys IQ platform) using a Mac + an **ESP32-C6 running SharkOS**
 (2× CC1101, LoRa 915, NFC). Scripts run on the Mac and drive the ESP32 over BLE.
 
+> **ESP32-C6 VISTA-20P / ADT ECP Bridge:** See **[`wiring.md`](./wiring.md)** (flowchart + [`wiring.svg`](./wiring.svg) schematic + bench checklist) and **[`adt_esp.md`](./adt_esp.md)** (full architecture, `Makefile` build/flash, MQTT, and Home Assistant `vista_ecp_bridge` integration).
+
 > Scope: this is for testing **your own panel, which you physically possess and
 > which is off the network**. It is a defensive assessment of owned equipment.
 

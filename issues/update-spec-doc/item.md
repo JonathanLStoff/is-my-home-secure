@@ -1,11 +1,11 @@
 ---
-status: done
-type: task
-priority: high
 created: 2026-11-29
 updated: 2026-11-29
-epic: '@vista-esp-bridge'
 closed: 2026-11-29
+type: task
+status: done
+priority: high
+epic: '@vista-esp-bridge'
 ---
 
 # Update adt_esp.md specification

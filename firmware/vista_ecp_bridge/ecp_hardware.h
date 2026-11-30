@@ -206,17 +206,34 @@ class EcpHardware {
     uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(35));
   }
 
+  static uint8_t addrPollMaskSlot0(uint8_t addr) {
+    return (addr > 7) ? 0xFFU : static_cast<uint8_t>(0xFFU ^ (1U << addr));
+  }
+  static uint8_t addrPollMaskSlot1(uint8_t addr) {
+    if (addr < 8) return 0x00U;
+    if (addr > 15) return 0xFFU;
+    return static_cast<uint8_t>(0xFFU ^ (1U << (addr - 8)));
+  }
+  static uint8_t addrPollMaskSlot2(uint8_t addr) {
+    if (addr < 16 || addr > 23) return 0x00U;
+    return static_cast<uint8_t>(0xFFU ^ (1U << (addr - 16)));
+  }
+
   void processPollRequestPulse(uint32_t now_ms) {
     if (!engine_ || !engine_->hasPendingKeys()) return;
-    // If keys are waiting and we saw an F7 broadcast recently without an F6 poll,
-    // request a keypad poll during the inter-frame window by sending a short ACK byte.
+    // Request an F6 poll for our keypad address across the 3 VISTA poll group slots
+    // (0..7, 8..15, 16..23 -> e.g. {0xFF, 0xFF, 0xFD} for keypad address 17).
     if (engine_->state().ecp_synced &&
         (now_ms - last_poll_req_ms_) > 250 &&
         (now_ms - last_rx_activity_ms_) >= 4 &&
         (now_ms - last_rx_activity_ms_) <= 18) {
-      uint8_t req_mask = 0xFE;  // Short active pulse requesting keypad poll
-      suppress_mon_until_ms_ = now_ms + 15;
-      uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(&req_mask), 1);
+      uint8_t addr = cfg_.keypad_addr;
+      uint8_t masks[3] = {addrPollMaskSlot0(addr), addrPollMaskSlot1(addr),
+                          addrPollMaskSlot2(addr)};
+      size_t nbytes = (addr < 8) ? 1 : ((addr < 16) ? 2 : 3);
+      suppress_mon_until_ms_ = now_ms + 20;
+      uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(masks),
+                       nbytes);
       last_poll_req_ms_ = now_ms;
     }
   }
@@ -224,7 +241,7 @@ class EcpHardware {
   void processMonitorEdges(uint32_t now_ms) {
     // Reconstruct 4800 8E2 bytes from captured edge transitions on GPIO 10
     while (edge_tail_ != edge_head_) {
-      MonEdge e = edges_[edge_tail_];
+      MonEdge e{edges_[edge_tail_].timestamp_us, edges_[edge_tail_].level};
       edge_tail_ = (edge_tail_ + 1) & (kEdgeBufSize - 1);
 
       if (now_ms < suppress_mon_until_ms_) {

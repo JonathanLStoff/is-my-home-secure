@@ -1,0 +1,47 @@
+send_keys:
+  name: Send Keypad Sequence
+  description: Queue raw keypad digits/symbols (*, #, ! for *+# chord) onto the VISTA-20P ECP bus.
+  fields:
+    keys:
+      name: Keys
+      description: Key sequence (e.g. "4112800", "#20", "*99", or "!")
+      required: true
+      example: "12341"
+      selector:
+        text:
+    entry_id:
+      name: Config Entry ID
+      description: Optional target bridge config entry ID.
+      required: false
+      selector:
+        text:
+
+reboot_panel:
+  name: Reboot Panel
+  description: Pulse the ESP32-C6 GPIO 6 power-cycle relay to cold-boot the VISTA-20P / ADT panel.
+  fields:
+    installer_entry:
+      name: Auto *+# Installer Recovery
+      description: Automatically inject simultaneous *+# chord once ECP bus syncs after reboot.
+      default: false
+      selector:
+        boolean:
+    duration_ms:
+      name: Pulse Duration (ms)
+      description: Relay open duration in milliseconds (500-30000).
+      default: 5000
+      selector:
+        number:
+          min: 500
+          max: 30000
+          unit_of_measurement: ms
+
+dump_functions:
+  name: Dump System Functions
+  description: Fetch full capability matrix JSON from the bridge and fire a vista_ecp_bridge_function_dump event.
+  fields:
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:

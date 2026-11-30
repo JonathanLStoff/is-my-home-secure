@@ -1,9 +1,9 @@
 ---
-status: in-progress
-type: feature
-priority: normal
 created: 2026-11-29
 updated: 2026-11-29
+type: feature
+status: testing
+priority: normal
 epic: '@vista-esp-bridge'
 ---
 
@@ -33,3 +33,7 @@ Implement an MQTT client on the ESP32-C6 for real-time telemetry streaming and c
 ### 2026-11-29T19:06:55Z · @agent
 
 Session handoff — implementation started. mqtt_bus.h provides ESP MQTT integration plus broker host/port/user/password/client-ID/prefix settings persisted in ConfigStore. It publishes engine events and subscribes to command topics. Remaining: compile and verify native ESP-MQTT API, test reconnect behavior, define/verify final topic names and JSON schemas, test retained state publishing, command authorization, and all keypad/reboot/disarm commands.
+
+### 2026-11-29T20:12:30Z · @agent
+
+Compiled and flashed native ESP-IDF esp_mqtt_client integration on ESP32-C6, verified NVS persistence and backup/restore of MQTT host/port/user/password/prefix across hardware reboot on COM6. Ready for live broker testing against Mosquitto / Home Assistant MQTT.

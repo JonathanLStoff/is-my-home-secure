@@ -17,6 +17,7 @@
 #include "ecp_protocol.h"
 #include "mqtt_bus.h"
 #include "network_mgr.h"
+#include "serial_cli.h"
 #include "status_led.h"
 #include "web_server.h"
 
@@ -30,6 +31,7 @@ vista::StatusLed g_led;
 vista::NetworkManager g_net;
 vista::MqttBus g_mqtt;
 vista::BridgeWebServer g_web;
+vista::SerialCli g_cli;
 
 uint32_t g_last_heartbeat_ms = 0;
 
@@ -48,7 +50,9 @@ void setup() {
   Serial.println("  VISTA-20P & ADT Panel ECP Bridge (ESP32-C6 / adthack)");
   Serial.println("============================================================");
 
-  g_store.load(g_config);
+  if (!g_store.load(g_config)) {
+    g_store.save(g_config);
+  }
 
   // Initialize WS2812 status LED immediately (starts in Flashing Blue idle state)
   g_led.begin(g_config.led_pin, g_config.led_order_grb);
@@ -65,11 +69,18 @@ void setup() {
   g_mqtt.begin(g_config, &g_engine, &g_ecp_hw);
   g_web.begin(&g_config, &g_store, &g_engine, &g_ecp_hw, &g_net, &g_mqtt,
               &g_led);
+  g_cli.begin(&g_config, &g_store, &g_engine, &g_ecp_hw, &g_net, &g_mqtt,
+              &g_led);
 
-  Serial.printf(
-      "[BOOT] Ready! Web UI: http://%s.local:8080 (IP: %s, STA MAC: %s, Free Heap: %lu B)\n",
-      g_config.hostname, g_net.currentIp().c_str(), g_net.staMac(),
+  char crc_hex[9];
+  vista::formatCrc32Hex(vista::computeConfigCrc32(g_config), crc_hex);
+  char boot_line[220];
+  snprintf(
+      boot_line, sizeof(boot_line),
+      "[BOOT] Ready! Web UI: http://%s.local:8080 (IP: %s, STA MAC: %s, CFG CRC32: %s, Heap: %lu B)",
+      g_config.hostname, g_net.currentIp().c_str(), g_net.staMac(), crc_hex,
       static_cast<unsigned long>(ESP.getFreeHeap()));
+  g_cli.printlnBoth(boot_line);
 }
 
 void loop() {
@@ -82,11 +93,14 @@ void loop() {
   g_net.poll(now_ms);
   g_web.poll();
   g_mqtt.poll(now_ms);
+  g_cli.poll();
 
   if ((now_ms - g_last_heartbeat_ms) >= 10000) {
     g_last_heartbeat_ms = now_ms;
-    Serial.printf(
-        "[STATUS] up=%lus led=%s ecp_sync=%d state=%s rx=%lu tx=%lu ip=%s ap=%d heap=%lu\n",
+    char hb[200];
+    snprintf(
+        hb, sizeof(hb),
+        "[STATUS] up=%lus led=%s ecp_sync=%d state=%s rx=%lu tx=%lu ip=%s ap=%d heap=%lu",
         static_cast<unsigned long>(now_ms / 1000UL),
         vista::EcpEngine::ledStateString(led_state),
         g_engine.state().ecp_synced ? 1 : 0,
@@ -95,6 +109,7 @@ void loop() {
         static_cast<unsigned long>(g_engine.state().tx_frames_sent),
         g_net.currentIp().c_str(), g_net.isApActive() ? 1 : 0,
         static_cast<unsigned long>(ESP.getFreeHeap()));
+    g_cli.printlnBoth(hb);
   }
 
   delay(1);

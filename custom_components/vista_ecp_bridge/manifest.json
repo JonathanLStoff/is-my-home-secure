@@ -1,0 +1,16 @@
+{
+  "domain": "vista_ecp_bridge",
+  "name": "VISTA-20P & ADT ECP Bridge",
+  "codeowners": ["@adthack"],
+  "config_flow": true,
+  "documentation": "https://github.com/local/is-my-home-secure",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "version": "1.0.0",
+  "zeroconf": [
+    {
+      "type": "_adthack._tcp.local."
+    }
+  ]
+}

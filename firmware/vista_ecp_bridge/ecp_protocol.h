@@ -37,6 +37,7 @@ struct ZoneInfo {
   bool check = false;
   uint32_t fault_count = 0;
   uint32_t last_change_ms = 0;
+  uint32_t last_seen_open_ms = 0;
 };
 
 struct PanelState {

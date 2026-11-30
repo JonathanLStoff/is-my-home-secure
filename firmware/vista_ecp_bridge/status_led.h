@@ -25,9 +25,9 @@ class StatusLed {
 
     switch (state) {
       case LedState::IDLE_FLASHING_BLUE: {
-        // 1 Hz blink (500ms ON / 500ms OFF) when no ECP signal is present
+        // 1 Hz blink (500ms ON / 500ms OFF) RGB(0, 0, 180) when no ECP signal is present
         bool on = ((now_ms / 500U) % 2U) == 0U;
-        b = on ? 160 : 0;
+        b = on ? 180 : 0;
         break;
       }
       case LedState::SYNC_SOLID_GREEN: {
