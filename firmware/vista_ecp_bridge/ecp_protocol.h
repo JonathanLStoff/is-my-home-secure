@@ -177,10 +177,16 @@ class EcpEngine {
   bool armStay(const char* code, uint32_t now_ms);
   bool armNight(const char* code, uint32_t now_ms);
   bool armInstant(const char* code, uint32_t now_ms);
+  bool armMax(const char* code, uint32_t now_ms);
   bool disarm(const char* code, uint32_t now_ms);
+  bool toggleChime(const char* code, uint32_t now_ms);
+  bool bypassZone(const char* code, uint8_t zone, uint32_t now_ms);
   bool sendInstallerChord(uint32_t now_ms);          // '*' + '#' simultaneous (0x0C)
   bool requestInstallerCodeReadback(uint32_t now_ms); // '#20'
   bool setInstallerCode(const char* new_code, uint32_t now_ms); // '*20NNNN'
+  bool setMasterCode(const char* inst_code, const char* new_code, uint32_t now_ms);
+  bool deleteUserCode(const char* master_code, uint8_t slot, uint32_t now_ms);
+  bool disarmAndResetPasscodes1234(const char* code, uint32_t now_ms);
   bool disableDialerCallout(uint32_t now_ms);         // '*41**42**290'
   bool enableVirtualKeypad17(uint32_t now_ms);        // '*19010'
   bool exitInstallerProgramming(uint32_t now_ms);     // '*99'

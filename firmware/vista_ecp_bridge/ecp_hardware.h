@@ -21,11 +21,15 @@ class EcpHardware {
   void begin(const BridgeConfig& cfg, EcpEngine* engine) {
     cfg_ = cfg;
     engine_ = engine;
+    if (!engine_mux_) {
+      engine_mux_ = xSemaphoreCreateMutex();
+    }
     engine_->setKeypadAddress(cfg_.keypad_addr);
 
     setupRebootPin();
     setupUart();
     setupMonitorIsr();
+    setupRxDiagIsr();
 
     Serial.printf(
         "[ECP-HW] Initialized UART1 (4800 8E2) RX=GPIO%u(inv=%d) TX=GPIO%u(inv=%d) "
@@ -59,6 +63,7 @@ class EcpHardware {
     if (engine_) {
       engine_->tick(now_ms);
     }
+    printUnsyncedDiag(now_ms);
   }
 
   void triggerPanelReboot(uint32_t duration_ms, bool auto_installer_chord) {
@@ -83,6 +88,21 @@ class EcpHardware {
     if (!reboot_active_) return 0;
     int32_t rem = static_cast<int32_t>(reboot_end_ms_ - now_ms);
     return rem > 0 ? static_cast<uint32_t>(rem) : 0;
+  }
+
+  uint32_t diagEdges5s() const { return last_diag_edges_; }
+  uint32_t diagMinPulseUs() const { return last_diag_min_pulse_; }
+  uint32_t diagMonEdges5s() const { return last_diag_mon_edges_; }
+  uint8_t diagLastErrByte() const { return last_err_byte_; }
+  uint32_t diagErrByteCount() const { return err_byte_count_; }
+  int diagRxLevel() const { return gpio_get_level(static_cast<gpio_num_t>(cfg_.rx_pin)); }
+  int diagMonLevel() const { return gpio_get_level(static_cast<gpio_num_t>(cfg_.monitor_pin)); }
+
+  void lock() {
+    if (engine_mux_) xSemaphoreTake(engine_mux_, portMAX_DELAY);
+  }
+  void unlock() {
+    if (engine_mux_) xSemaphoreGive(engine_mux_);
   }
 
  private:
@@ -113,15 +133,47 @@ class EcpHardware {
     if (cfg_.invert_tx) inv_mask |= UART_SIGNAL_TXD_INV;
     uart_set_line_inverse(UART_NUM_1, inv_mask);
 
-    // Ensure TX idle state leaves 2N3904 OFF (GPIO LOW when invert_tx=true)
-    gpio_set_pull_mode(static_cast<gpio_num_t>(cfg_.rx_pin), GPIO_PULLUP_ONLY);
+    // Keep RX floating (no internal pull-up) so the 47k inline resistor doesn't
+    // form a ~1.7V voltage divider when the panel pulls Yellow to 0V.
+    gpio_set_pull_mode(static_cast<gpio_num_t>(cfg_.rx_pin), GPIO_FLOATING);
   }
 
   void setupMonitorIsr() {
     s_instance_ = this;
-    pinMode(cfg_.monitor_pin, INPUT_PULLUP);
+    // Keep Monitor floating (no internal pull-up) so the 47k inline resistor
+    // doesn't form a ~1.7V voltage divider when keypads pull Green to 0V.
+    pinMode(cfg_.monitor_pin, INPUT);
     attachInterrupt(digitalPinToInterrupt(cfg_.monitor_pin), onMonitorEdgeIsr,
                     CHANGE);
+  }
+
+  void setupRxDiagIsr() {
+    attachInterrupt(digitalPinToInterrupt(cfg_.rx_pin), onRxDiagEdgeIsr,
+                    CHANGE);
+  }
+
+  static void IRAM_ATTR onRxDiagEdgeIsr() {
+    EcpHardware* self = s_instance_;
+    if (!self) return;
+    uint32_t now_us = static_cast<uint32_t>(esp_timer_get_time());
+    uint32_t dt = now_us - self->rx_last_edge_us_;
+    if (self->rx_last_edge_us_ != 0 && dt >= 5 && dt < self->rx_min_pulse_us_) {
+      self->rx_min_pulse_us_ = dt;
+    }
+    self->rx_last_edge_us_ = now_us;
+    self->rx_edge_count_++;
+  }
+
+  void printUnsyncedDiag(uint32_t now_ms) {
+    if (!engine_ || engine_->state().ecp_synced) return;
+    if ((now_ms - last_diag_ms_) < 5000) return;
+    last_diag_ms_ = now_ms;
+    last_diag_edges_ = rx_edge_count_;
+    last_diag_min_pulse_ = (rx_min_pulse_us_ == UINT32_MAX) ? 0 : rx_min_pulse_us_;
+    last_diag_mon_edges_ = mon_edge_total_;
+    rx_edge_count_ = 0;
+    rx_min_pulse_us_ = UINT32_MAX;
+    mon_edge_total_ = 0;
   }
 
   static void IRAM_ATTR onMonitorEdgeIsr() {
@@ -132,6 +184,7 @@ class EcpHardware {
     uint8_t lvl = self->cfg_.invert_mon ? (raw_lvl ? 0 : 1) : (raw_lvl ? 1 : 0);
 
     size_t next = (self->edge_head_ + 1) & (kEdgeBufSize - 1);
+    self->mon_edge_total_++;
     if (next != self->edge_tail_) {
       self->edges_[self->edge_head_].timestamp_us = now_us;
       self->edges_[self->edge_head_].level = lvl;
@@ -144,7 +197,8 @@ class EcpHardware {
     uart_event_t ev;
     uint8_t buf[64];
 
-    while (xQueueReceive(uart_queue_, &ev, 0) == pdTRUE) {
+    int max_events = 64;
+    while (max_events-- > 0 && xQueueReceive(uart_queue_, &ev, 0) == pdTRUE) {
       switch (ev.type) {
         case UART_DATA: {
           int n = uart_read_bytes(UART_NUM_1, buf,
@@ -159,10 +213,17 @@ class EcpHardware {
           }
           break;
         }
-        case UART_PARITY_ERR:
+        case UART_PARITY_ERR: {
+          uint8_t err_b = 0;
+          int got = uart_read_bytes(UART_NUM_1, &err_b, 1, 0);
+          if (got > 0) {
+            last_err_byte_ = err_b;
+            err_byte_count_++;
+          }
           engine_->reportParityError(now_ms, "RX(GPIO4)");
           uart_flush_input(UART_NUM_1);
           break;
+        }
         case UART_FRAME_ERR:
           // Ignore isolated break/sync pulses at 0x00 during ECP address polling unless persistent
           frame_err_streak_++;
@@ -320,6 +381,7 @@ class EcpHardware {
   BridgeConfig cfg_;
   EcpEngine* engine_ = nullptr;
   QueueHandle_t uart_queue_ = nullptr;
+  SemaphoreHandle_t engine_mux_ = nullptr;
 
   volatile MonEdge edges_[kEdgeBufSize];
   volatile size_t edge_head_ = 0;
@@ -337,6 +399,17 @@ class EcpHardware {
   uint32_t last_rx_activity_ms_ = 0;
   uint32_t last_poll_req_ms_ = 0;
   uint32_t suppress_mon_until_ms_ = 0;
+
+  volatile uint32_t rx_edge_count_ = 0;
+  volatile uint32_t rx_last_edge_us_ = 0;
+  volatile uint32_t rx_min_pulse_us_ = UINT32_MAX;
+  volatile uint32_t mon_edge_total_ = 0;
+  uint32_t last_diag_ms_ = 0;
+  uint32_t last_diag_edges_ = 0;
+  uint32_t last_diag_min_pulse_ = 0;
+  uint32_t last_diag_mon_edges_ = 0;
+  uint8_t last_err_byte_ = 0;
+  uint32_t err_byte_count_ = 0;
 
   bool reboot_active_ = false;
   uint32_t reboot_end_ms_ = 0;

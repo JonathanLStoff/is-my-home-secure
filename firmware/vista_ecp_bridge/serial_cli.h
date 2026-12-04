@@ -134,6 +134,15 @@ class SerialCli {
       return;
     }
 
+    if (strncasecmp(raw_line, "SET_INV_RX ", 11) == 0) {
+      cfg_->invert_rx = (atoi(raw_line + 11) != 0);
+      store_->save(*cfg_);
+      hw_->reconfigure(*cfg_);
+      io.printf("{\"ok\":true,\"invert_rx\":%s}\n",
+                cfg_->invert_rx ? "true" : "false");
+      return;
+    }
+
     if (strcasecmp(raw_line, "WIFI_DIAG") == 0) {
       printWifiDiagJson(io);
       return;

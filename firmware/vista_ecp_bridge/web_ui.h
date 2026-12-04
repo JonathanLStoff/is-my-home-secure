@@ -191,7 +191,15 @@ th { color: var(--muted); font-weight: 600; }
           <button class="btn danger" onclick="panelAction('arm_away')">Arm Away</button>
           <button class="btn warn" onclick="panelAction('arm_stay')">Arm Stay</button>
           <button class="btn primary" onclick="panelAction('arm_night')">Arm Night</button>
+          <button class="btn" onclick="panelAction('arm_instant')">Arm Instant</button>
+          <button class="btn" onclick="panelAction('arm_max')">Arm Max</button>
           <button class="btn success" onclick="panelAction('disarm')">Disarm</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button class="btn" onclick="panelAction('toggle_chime')">Toggle Chime</button>
+          <input id="bypass-zone" type="number" min="1" max="64" placeholder="Zone #" style="width:85px">
+          <button class="btn" onclick="bypassZone()">Bypass Zone</button>
+          <button class="btn warn" onclick="resetPasscodes1234()">Disarm &amp; Reset Passcodes &rarr; 1234</button>
         </div>
         <hr style="border-color:var(--border);margin:14px 0">
         <h2>Panel Power-Cycle &amp; Installer Recovery</h2>
@@ -324,6 +332,11 @@ th { color: var(--muted); font-weight: 600; }
             <input id="slot-num" maxlength="2" placeholder="Slot (03)" style="width:85px">
             <input id="user-pin" maxlength="4" placeholder="User PIN" style="width:105px">
             <button class="btn" onclick="setUserPin()">Set User Code</button>
+            <button class="btn danger" onclick="deleteUserPin()">Delete Slot</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <input id="reset-inst-pin" maxlength="4" placeholder="Current Inst PIN (or empty if in prog)" style="width:240px">
+            <button class="btn warn" onclick="resetPasscodes1234('reset-inst-pin')">Disarm &amp; Reset All Passcodes &rarr; 1234</button>
           </div>
         </div>
       </div>
@@ -457,6 +470,19 @@ th { color: var(--muted); font-weight: 600; }
         </div>
         <div id="restore-status" class="mono" style="margin-top:8px;font-size:0.82rem;color:var(--muted)"></div>
       </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>Flash Firmware Over Wi-Fi (OTA)</h2>
+      <p style="font-size:0.84rem;color:var(--muted)">
+        Upload a compiled <code>vista_ecp_bridge.ino.bin</code> file directly over Wi-Fi. Requires the OTA password (<code>X-OTA-Password</code>).
+      </p>
+      <div class="row">
+        <input id="ota-file" type="file" accept=".bin" style="flex:1;min-width:220px">
+        <input id="ota-pass" type="password" placeholder="OTA Password" style="width:200px">
+        <button class="btn warn" onclick="uploadOta()">Flash Over Wi-Fi</button>
+      </div>
+      <div id="ota-status" class="mono" style="margin-top:8px;font-size:0.82rem;color:var(--muted)"></div>
     </div>
   </section>
 
@@ -666,7 +692,7 @@ th { color: var(--muted); font-weight: 600; }
           <tbody>
             <tr><td><span class="pill blue">Flashing Blue (1 Hz)</span></td><td>No ECP frames seen</td><td>Check Yellow wire (<code>Term 7 &rarr; 47k&Omega; &rarr; GPIO 4</code>) &amp; Common <code>GND</code></td></tr>
             <tr><td><span class="pill ok">Solid 50% Green</span></td><td>ECP Bus Synced</td><td>Valid <code>F7</code>/<code>F6</code> frames decoding cleanly at <code>4800 8E2</code></td></tr>
-            <tr><td><span class="pill bad">Flashing Red (4 Hz)</span></td><td>Bus / Parity / Collision</td><td>Verify <code>invert_rx=false</code>, <code>invert_tx=true</code>, and <code>2N3904</code> E/B/C orientation</td></tr>
+            <tr><td><span class="pill bad">Flashing Red (4 Hz)</span></td><td>Bus / Parity / Collision</td><td>Verify <code>invert_rx=true</code>, <code>invert_tx=true</code>, and <code>2N3904</code> E/B/C orientation</td></tr>
           </tbody>
         </table>
         <p style="font-size:0.82rem;color:var(--muted);margin:10px 0 0">
@@ -688,7 +714,7 @@ th { color: var(--muted); font-weight: 600; }
           <tr><td><input type="checkbox" data-wire="w1" onchange="saveWireChecks()"></td><td><strong>1</strong></td><td>VISTA <strong>Term 4</strong> (<code>AUX &minus;</code> Black)</td><td>Direct wire</td><td>LM2596 <code>IN&minus;</code></td><td>Common DC Ground</td></tr>
           <tr><td><input type="checkbox" data-wire="w2" onchange="saveWireChecks()"></td><td><strong>2</strong></td><td>VISTA <strong>Term 5</strong> (<code>AUX +</code> Red)</td><td>Direct wire</td><td>LM2596 <code>IN+</code></td><td>+12V&ndash;13.8V DC input; <strong>trim OUT+ to 5.00V now!</strong></td></tr>
           <tr><td><input type="checkbox" data-wire="w3" onchange="saveWireChecks()"></td><td><strong>3</strong></td><td>LM2596 <code>OUT&minus;</code></td><td>Common GND bus</td><td>ESP32-C6 <code>GND</code> + 2N3904 <code>Pin 1 (E)</code></td><td>Tie all grounds together before powering</td></tr>
-          <tr><td><input type="checkbox" data-wire="w4" onchange="saveWireChecks()"></td><td><strong>4</strong></td><td>VISTA <strong>Term 7</strong> (<code>Yellow</code>)</td><td><strong>1&times; 47k&Omega;</strong> resistor</td><td>ESP32-C6 <code>GPIO 4</code> (ECP RX)</td><td>Panel TX data out (<code>invert_rx = false</code>)</td></tr>
+          <tr><td><input type="checkbox" data-wire="w4" onchange="saveWireChecks()"></td><td><strong>4</strong></td><td>VISTA <strong>Term 7</strong> (<code>Yellow</code>)</td><td><strong>1&times; 47k&Omega;</strong> resistor</td><td>ESP32-C6 <code>GPIO 4</code> (ECP RX)</td><td>Panel TX data out (<code>invert_rx = true</code>)</td></tr>
           <tr><td><input type="checkbox" data-wire="w5" onchange="saveWireChecks()"></td><td><strong>5</strong></td><td>VISTA <strong>Term 6</strong> (<code>Green</code>)</td><td><strong>1&times; 47k&Omega;</strong> resistor</td><td>ESP32-C6 <code>GPIO 10</code> (Monitor)</td><td>Sniffs physical/ADT keypad keypresses</td></tr>
           <tr><td><input type="checkbox" data-wire="w6" onchange="saveWireChecks()"></td><td><strong>6</strong></td><td>ESP32-C6 <code>GPIO 5</code> (ECP TX)</td><td><strong>1&times; 1k&Omega;</strong> resistor</td><td>2N3904 <code>Pin 2 (Base)</code></td><td>Hardware UART TX inverted (<code>invert_tx = true</code>)</td></tr>
           <tr><td><input type="checkbox" data-wire="w7" onchange="saveWireChecks()"></td><td><strong>7</strong></td><td>2N3904 <code>Pin 3 (Collector)</code></td><td>Direct wire</td><td>VISTA <strong>Term 6</strong> (<code>Green</code>)</td><td>Open-collector pull-down on keypad TX line</td></tr>
@@ -740,9 +766,16 @@ function copyMac() {
   notify('Copied MAC: ' + mac);
 }
 
+let statusInFlight = false;
+let uiBusy = false;
+
 async function fetchStatus() {
+  if (statusInFlight || uiBusy) return;
+  statusInFlight = true;
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), 3500);
   try {
-    const r = await fetch('/api/status');
+    const r = await fetch('/api/status', {signal: ctrl.signal});
     const d = await r.json();
     statusCache = d;
     document.getElementById('top-mac').textContent = d.network.sta_mac;
@@ -822,7 +855,12 @@ async function fetchStatus() {
         openTab('wifi', document.getElementById('nav-wifi'));
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    // Ignore transient poll timeout
+  } finally {
+    clearTimeout(tid);
+    statusInFlight = false;
+  }
 }
 
 async function sendKeys(keys) {
@@ -865,12 +903,24 @@ async function rebootPanel(installerEntry) {
 }
 
 async function loadHistory() {
-  const r = await fetch('/api/history?format=json');
-  const d = await r.json();
-  histCache = d.entries || [];
-  document.getElementById('hist-stats').textContent =
-    `${d.count}/${d.capacity} records (${Math.round(d.buffer_bytes/1024)} KB / <1024 KB cap)`;
-  renderHistory();
+  uiBusy = true;
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), 8000);
+  document.getElementById('hist-stats').textContent = 'Loading history...';
+  try {
+    const r = await fetch('/api/history?format=json&limit=150', {signal: ctrl.signal});
+    const d = await r.json();
+    histCache = d.entries || [];
+    document.getElementById('hist-stats').textContent =
+      `${d.count}/${d.capacity} records (${Math.round(d.buffer_bytes/1024)} KB / <1024 KB cap)`;
+    renderHistory();
+  } catch (e) {
+    document.getElementById('hist-stats').textContent = 'History load failed: ' + (e.message || e);
+    notify('History load failed');
+  } finally {
+    clearTimeout(tid);
+    uiBusy = false;
+  }
 }
 
 function renderHistory() {
@@ -895,11 +945,23 @@ async function clearHistory() {
 }
 
 async function loadFunctionDump() {
-  const r = await fetch('/api/function-dump?format=json');
-  const d = await r.json();
-  document.getElementById('dump-inst-code').textContent =
-    d.passcode_management.captured_installer_code || 'Not captured yet (run #20 in programming mode)';
-  document.getElementById('dump-json').textContent = JSON.stringify(d, null, 2);
+  uiBusy = true;
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), 8000);
+  document.getElementById('dump-json').textContent = 'Loading function dump...';
+  try {
+    const r = await fetch('/api/function-dump?format=json', {signal: ctrl.signal});
+    const d = await r.json();
+    document.getElementById('dump-inst-code').textContent =
+      d.passcode_management.captured_installer_code || 'Not captured yet (run #20 in programming mode)';
+    document.getElementById('dump-json').textContent = JSON.stringify(d, null, 2);
+  } catch (e) {
+    document.getElementById('dump-json').textContent = 'Function dump failed: ' + (e.message || e);
+    notify('Function dump failed');
+  } finally {
+    clearTimeout(tid);
+    uiBusy = false;
+  }
 }
 
 async function setInstallerPin() {
@@ -921,6 +983,72 @@ async function setUserPin() {
   const u = document.getElementById('user-pin').value.trim();
   if (m.length !== 4 || u.length !== 4) { notify('Master and User PINs must be 4 digits'); return; }
   await sendKeys(m + '8' + s + u);
+}
+
+async function deleteUserPin() {
+  const m = document.getElementById('master-pin').value.trim();
+  const s = parseInt(document.getElementById('slot-num').value.trim(), 10);
+  if (m.length !== 4 || isNaN(s) || s < 3 || s > 33) { notify('Enter 4-digit Master PIN and slot 3..33'); return; }
+  const r = await fetch('/api/command', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'delete_user_code', code: m, slot: s})
+  });
+  const j = await r.json();
+  notify(j.message || j.error || 'Delete user queued');
+}
+
+async function bypassZone() {
+  const code = document.getElementById('pin-input').value.trim();
+  const z = parseInt(document.getElementById('bypass-zone').value.trim(), 10);
+  if (code.length < 4 || isNaN(z) || z < 1 || z > 64) { notify('Enter 4-digit PIN and zone 1..64'); return; }
+  const r = await fetch('/api/command', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'bypass_zone', code, zone: z})
+  });
+  const j = await r.json();
+  notify(j.message || j.error || 'Bypass queued');
+}
+
+async function resetPasscodes1234(inputId) {
+  const el = document.getElementById(inputId || 'pin-input');
+  const code = el ? el.value.trim() : '';
+  const r = await fetch('/api/command', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'reset_passcodes_1234', code})
+  });
+  const j = await r.json();
+  notify(j.message || j.error || 'Reset passcodes -> 1234 queued');
+  fetchStatus();
+}
+
+async function uploadOta() {
+  const f = document.getElementById('ota-file').files[0];
+  const pw = document.getElementById('ota-pass').value;
+  const st = document.getElementById('ota-status');
+  if (!f) { notify('Select a compiled .bin file first'); return; }
+  if (!pw) { notify('Enter OTA password'); return; }
+  uiBusy = true;
+  st.textContent = 'Uploading ' + f.name + ' (' + Math.round(f.size / 1024) + ' KB)...';
+  try {
+    const fd = new FormData();
+    fd.append('firmware', f, f.name);
+    const r = await fetch('/api/ota', {
+      method: 'POST',
+      headers: {'X-OTA-Password': pw},
+      body: fd
+    });
+    const j = await r.json();
+    st.textContent = j.message || j.error || 'Done';
+    notify(j.ok ? 'OTA flashed! Rebooting...' : ('OTA failed: ' + (j.error || r.status)));
+  } catch (e) {
+    st.textContent = 'OTA error: ' + (e.message || e);
+    notify('OTA upload failed');
+  } finally {
+    uiBusy = false;
+  }
 }
 
 async function scanWifi() {
@@ -1079,7 +1207,7 @@ if (location.pathname === '/wiring' || location.hash === '#wiring') {
   openTab(location.hash.substring(1));
 }
 fetchStatus();
-setInterval(fetchStatus, 1500);
+setInterval(fetchStatus, 2000);
 </script>
 </body>
 </html>

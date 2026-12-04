@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
@@ -30,8 +31,8 @@ class BridgeWebServer {
     mqtt_ = mqtt;
     led_ = led;
 
-    static const char* kHeaderKeys[] = {"X-API-Password", "Authorization"};
-    server_.collectHeaders(kHeaderKeys, 2);
+    static const char* kHeaderKeys[] = {"X-API-Password", "X-OTA-Password", "Authorization"};
+    server_.collectHeaders(kHeaderKeys, 3);
 
     server_.on("/", HTTP_GET, [this]() { handleRoot(); });
     server_.on("/wiring", HTTP_GET, [this]() { handleRoot(); });
@@ -41,7 +42,9 @@ class BridgeWebServer {
     server_.on("/api/history", HTTP_GET, [this]() { handleHistory(); });
     server_.on("/api/history/clear", HTTP_POST, [this]() {
       if (!checkOptionalAuth()) return;
+      hw_->lock();
       engine_->history().clear();
+      hw_->unlock();
       server_.send(200, "application/json", "{\"ok\":true}");
     });
     server_.on("/api/function-dump", HTTP_GET,
@@ -58,6 +61,10 @@ class BridgeWebServer {
         "/api/config/restore", HTTP_POST,
         [this]() { handleConfigRestoreComplete(); },
         [this]() { handleConfigRestoreUpload(); });
+    server_.on(
+        "/api/ota", HTTP_POST,
+        [this]() { handleOtaComplete(); },
+        [this]() { handleOtaUpload(); });
     server_.on("/api/config/reset", HTTP_POST,
                [this]() { handleConfigReset(); });
 
@@ -115,11 +122,12 @@ class BridgeWebServer {
   void handleStatus() {
     if (!checkOptionalAuth()) return;
 
+    JsonDocument doc;
+    hw_->lock();
     uint32_t now_ms = millis();
     const PanelState& st = engine_->state();
     LedState led_st = engine_->computeLedState(now_ms);
 
-    JsonDocument doc;
     doc["ok"] = true;
     doc["uptime_ms"] = now_ms;
     doc["free_heap"] = ESP.getFreeHeap();
@@ -173,6 +181,13 @@ class BridgeWebServer {
     panel["parity_errors"] = st.parity_errors;
     panel["collisions"] = st.collisions;
     panel["reboot_count"] = st.reboot_count;
+    panel["diag_rx_level"] = hw_->diagRxLevel();
+    panel["diag_mon_level"] = hw_->diagMonLevel();
+    panel["diag_edges_5s"] = hw_->diagEdges5s();
+    panel["diag_min_pulse_us"] = hw_->diagMinPulseUs();
+    panel["diag_mon_edges_5s"] = hw_->diagMonEdges5s();
+    panel["diag_last_err_byte"] = hw_->diagLastErrByte();
+    panel["diag_err_byte_count"] = hw_->diagErrByteCount();
 
     JsonArray zones = doc["zones"].to<JsonArray>();
     for (size_t i = 1; i <= kMaxZones; ++i) {
@@ -216,6 +231,7 @@ class BridgeWebServer {
 
     String out;
     serializeJson(doc, out);
+    hw_->unlock();
     server_.send(200, "application/json", out);
   }
 
@@ -233,10 +249,14 @@ class BridgeWebServer {
     const char* action = doc["action"] | "";
     const char* code = doc["code"] | "";
     const char* keys = doc["keys"] | "";
+    const char* inst_code = doc["installer_code"] | "";
+    uint8_t zone = doc["zone"] | 0;
+    uint8_t slot = doc["slot"] | 0;
     uint32_t now_ms = millis();
     bool ok = false;
     String msg;
 
+    hw_->lock();
     if (strcmp(action, "arm_away") == 0) {
       ok = engine_->armAway(code, now_ms);
       msg = "Queued Arm Away command";
@@ -250,9 +270,19 @@ class BridgeWebServer {
     } else if (strcmp(action, "arm_instant") == 0) {
       ok = engine_->armInstant(code, now_ms);
       msg = "Queued Arm Instant command";
+    } else if (strcmp(action, "arm_max") == 0) {
+      ok = engine_->armMax(code, now_ms);
+      msg = "Queued Arm Maximum command";
     } else if (strcmp(action, "disarm") == 0) {
       ok = engine_->disarm(code, now_ms);
       msg = ok ? "Queued Disarm command" : "4-digit PIN required to disarm";
+    } else if (strcmp(action, "toggle_chime") == 0) {
+      ok = engine_->toggleChime(code, now_ms);
+      msg = ok ? "Queued Chime toggle" : "4-digit PIN required for chime";
+    } else if (strcmp(action, "bypass_zone") == 0) {
+      ok = engine_->bypassZone(code, zone, now_ms);
+      msg = ok ? (String("Queued Bypass for Zone ") + zone)
+               : "4-digit PIN and zone (1..64) required";
     } else if (strcmp(action, "keypad") == 0) {
       ok = engine_->queueKeys(keys, now_ms);
       msg = String("Queued keys: ") + keys;
@@ -266,6 +296,18 @@ class BridgeWebServer {
       ok = engine_->setInstallerCode(code, now_ms);
       msg = ok ? "Queued *20 installer code update"
                : "Valid 4-digit PIN required";
+    } else if (strcmp(action, "set_master_code") == 0) {
+      ok = engine_->setMasterCode(inst_code, code, now_ms);
+      msg = ok ? "Queued Master Code (slot 02) update"
+               : "4-digit Installer PIN and new Master PIN required";
+    } else if (strcmp(action, "delete_user_code") == 0) {
+      ok = engine_->deleteUserCode(code, slot, now_ms);
+      msg = ok ? (String("Queued delete for user slot ") + slot)
+               : "4-digit Master PIN and slot (3..33) required";
+    } else if (strcmp(action, "reset_passcodes_1234") == 0) {
+      ok = engine_->disarmAndResetPasscodes1234(code, now_ms);
+      msg = ok ? "Queued Disarm + Installer (*20) & Master (02) reset to 1234"
+               : "Enter current 4-digit Installer PIN (or enter programming first)";
     } else if (strcmp(action, "disable_dialer") == 0) {
       ok = engine_->disableDialerCallout(now_ms);
       msg = "Queued *41* *42* *290 dialer & communicator disablement";
@@ -276,15 +318,19 @@ class BridgeWebServer {
       ok = engine_->exitInstallerProgramming(now_ms);
       msg = "Queued *99 safe programming exit";
     } else {
+      hw_->unlock();
       server_.send(400, "application/json",
                    "{\"ok\":false,\"error\":\"unknown_action\"}");
       return;
     }
 
+    size_t pending = engine_->pendingKeyCount();
+    hw_->unlock();
+
     JsonDocument resp;
     resp["ok"] = ok;
     resp["message"] = msg;
-    resp["pending_keys"] = engine_->pendingKeyCount();
+    resp["pending_keys"] = pending;
     String out;
     serializeJson(resp, out);
     server_.send(ok ? 200 : 400, "application/json", out);
@@ -318,7 +364,22 @@ class BridgeWebServer {
 
     String fmt = server_.arg("format");
     bool download = (server_.arg("download") == "1");
+    String limit_arg = server_.arg("limit");
+
+    hw_->lock();
     const SignalHistoryRing& ring = engine_->history();
+    size_t total = ring.size();
+    size_t cap = ring.capacity();
+    size_t mem_bytes = ring.memoryBytes();
+    hw_->unlock();
+
+    size_t max_items = total;
+    if (!download && limit_arg != "all") {
+      size_t parsed = limit_arg.length() > 0 ? static_cast<size_t>(limit_arg.toInt()) : 150;
+      if (parsed == 0) parsed = 150;
+      if (parsed < max_items) max_items = parsed;
+    }
+    size_t start_idx = total - max_items;
 
     if (fmt == "txt") {
       if (download) {
@@ -332,21 +393,31 @@ class BridgeWebServer {
       char line[320];
       snprintf(line, sizeof(line),
                "# VISTA-20P ECP Signal History (MAC %s, %u/%u entries, %u bytes buffer)\n",
-               net_->staMac(), static_cast<unsigned>(ring.size()),
-               static_cast<unsigned>(ring.capacity()),
-               static_cast<unsigned>(ring.memoryBytes()));
+               net_->staMac(), static_cast<unsigned>(total),
+               static_cast<unsigned>(cap), static_cast<unsigned>(mem_bytes));
       server_.sendContent(line);
 
-      for (size_t i = 0; i < ring.size(); ++i) {
-        const HistoryRecord& r = ring.at(i);
+      String batch;
+      batch.reserve(2048);
+      for (size_t i = start_idx; i < total; ++i) {
+        HistoryRecord r{};
+        hw_->lock();
+        if (i < ring.size()) r = ring.at(i);
+        hw_->unlock();
+
         char hex[kMaxRawFrameBytes * 3 + 4];
         formatHex(r.raw, r.raw_len, hex, sizeof(hex));
         snprintf(line, sizeof(line), "[%08lu ms] #%lu %-3s %-10s | %s | %s\n",
                  static_cast<unsigned long>(r.timestamp_ms),
                  static_cast<unsigned long>(r.seq),
                  EcpEngine::sourceString(r.source), r.tag, r.summary, hex);
-        server_.sendContent(line);
+        batch += line;
+        if (batch.length() >= 1536) {
+          server_.sendContent(batch);
+          batch = "";
+        }
       }
+      if (batch.length() > 0) server_.sendContent(batch);
       return;
     }
 
@@ -362,13 +433,18 @@ class BridgeWebServer {
     snprintf(hdr, sizeof(hdr),
              "{\"ok\":true,\"sta_mac\":\"%s\",\"count\":%u,\"capacity\":%u,"
              "\"buffer_bytes\":%u,\"max_cap_bytes\":1048576,\"entries\":[",
-             net_->staMac(), static_cast<unsigned>(ring.size()),
-             static_cast<unsigned>(ring.capacity()),
-             static_cast<unsigned>(ring.memoryBytes()));
+             net_->staMac(), static_cast<unsigned>(total),
+             static_cast<unsigned>(cap), static_cast<unsigned>(mem_bytes));
     server_.sendContent(hdr);
 
-    for (size_t i = 0; i < ring.size(); ++i) {
-      const HistoryRecord& r = ring.at(i);
+    String batch;
+    batch.reserve(2048);
+    for (size_t i = start_idx; i < total; ++i) {
+      HistoryRecord r{};
+      hw_->lock();
+      if (i < ring.size()) r = ring.at(i);
+      hw_->unlock();
+
       char hex[kMaxRawFrameBytes * 3 + 4];
       formatHex(r.raw, r.raw_len, hex, sizeof(hex));
 
@@ -381,12 +457,17 @@ class BridgeWebServer {
       item["summary"] = r.summary;
       item["hex"] = hex;
 
-      String chunk;
-      if (i > 0) chunk += ",";
-      serializeJson(item, chunk);
-      server_.sendContent(chunk);
+      String one;
+      serializeJson(item, one);
+      if (i > start_idx) batch += ",";
+      batch += one;
+      if (batch.length() >= 1536) {
+        server_.sendContent(batch);
+        batch = "";
+      }
     }
-    server_.sendContent("]}");
+    batch += "]}";
+    server_.sendContent(batch);
   }
 
   void buildFunctionDumpDoc(JsonDocument& doc) {
@@ -485,7 +566,13 @@ class BridgeWebServer {
     bool download = (server_.arg("download") == "1");
 
     JsonDocument doc;
+    hw_->lock();
     buildFunctionDumpDoc(doc);
+    String captured_pin = engine_->state().captured_installer_code[0]
+                              ? String(engine_->state().captured_installer_code)
+                              : String("None");
+    String alarm_str = EcpEngine::alarmStateString(engine_->state());
+    hw_->unlock();
 
     if (fmt == "html") {
       if (download) {
@@ -507,11 +594,9 @@ class BridgeWebServer {
       html += "<div class='box'><b>ESP32-C6 STA MAC:</b> " +
               String(net_->staMac()) + " &bull; <b>Hostname:</b> " +
               String(cfg_->hostname) + " &bull; <b>State:</b> " +
-              String(EcpEngine::alarmStateString(engine_->state())) +
+              alarm_str +
               " &bull; <b>Captured #20 PIN:</b> " +
-              String(engine_->state().captured_installer_code[0]
-                         ? engine_->state().captured_installer_code
-                         : "None") +
+              captured_pin +
               "</div>";
       html += "<h2>Full Structured Capability Dump (JSON)</h2><pre>";
       html += jsonPretty;
@@ -635,11 +720,97 @@ class BridgeWebServer {
       server_.send(400, "application/json", "{\"ok\":false}");
       return;
     }
-    const char* pw = doc["api_password"] | "";
-    copyConfigStr(cfg_->api_password, sizeof(cfg_->api_password), pw);
+    if (doc["api_password"].is<const char*>()) {
+      const char* pw = doc["api_password"] | "";
+      copyConfigStr(cfg_->api_password, sizeof(cfg_->api_password), pw);
+    }
+    if (doc["ota_password"].is<const char*>()) {
+      const char* opw = doc["ota_password"] | "";
+      if (opw[0] != '\0') {
+        copyConfigStr(cfg_->ota_password, sizeof(cfg_->ota_password), opw);
+      }
+    }
     store_->save(*cfg_);
     server_.send(200, "application/json",
-                 "{\"ok\":true,\"message\":\"Home Assistant API password saved\"}");
+                 "{\"ok\":true,\"message\":\"API / OTA passwords saved\"}");
+  }
+
+  bool isOtaAuthorized() {
+    const char* expected = (cfg_->ota_password[0] != '\0')
+                               ? cfg_->ota_password
+                               : "12345678FUCKU";
+    String supplied = server_.header("X-OTA-Password");
+    if (supplied.length() == 0 && server_.hasHeader("Authorization")) {
+      String auth = server_.header("Authorization");
+      supplied = auth.startsWith("Bearer ") ? auth.substring(7) : auth;
+    }
+    if (supplied.length() == 0 && server_.hasArg("password")) {
+      supplied = server_.arg("password");
+    }
+    return supplied == expected;
+  }
+
+  void handleOtaUpload() {
+    HTTPUpload& up = server_.upload();
+    if (up.status == UPLOAD_FILE_START) {
+      ota_ok_ = false;
+      ota_err_ = "";
+      if (!isOtaAuthorized()) {
+        ota_err_ = "unauthorized_ota_password";
+        return;
+      }
+      Serial.printf("[OTA] Starting Wi-Fi firmware upload: %s\n",
+                    up.filename.c_str());
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        ota_err_ = Update.errorString();
+      } else {
+        ota_ok_ = true;
+      }
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+      if (ota_ok_) {
+        if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+          ota_ok_ = false;
+          ota_err_ = Update.errorString();
+        }
+      }
+    } else if (up.status == UPLOAD_FILE_END) {
+      if (ota_ok_) {
+        if (!Update.end(true)) {
+          ota_ok_ = false;
+          ota_err_ = Update.errorString();
+        } else {
+          Serial.printf("[OTA] Upload complete (%u bytes); rebooting...\n",
+                        static_cast<unsigned>(up.totalSize));
+        }
+      }
+    } else if (up.status == UPLOAD_FILE_ABORTED) {
+      if (ota_ok_) {
+        Update.abort();
+      }
+      ota_ok_ = false;
+      ota_err_ = "upload_aborted";
+    }
+  }
+
+  void handleOtaComplete() {
+    if (!isOtaAuthorized()) {
+      server_.send(401, "application/json",
+                   "{\"ok\":false,\"error\":\"invalid_ota_password\"}");
+      return;
+    }
+    if (!ota_ok_) {
+      JsonDocument doc;
+      doc["ok"] = false;
+      doc["error"] = ota_err_.length() ? ota_err_ : "ota_failed";
+      String out;
+      serializeJson(doc, out);
+      server_.send(500, "application/json", out);
+      return;
+    }
+    server_.send(200, "application/json",
+                 "{\"ok\":true,\"message\":\"Wi-Fi OTA update applied; rebooting ESP32-C6...\"}");
+    pending_mcu_restart_ = true;
+    mcu_restart_at_ms_ = millis() + 450;
   }
 
   void handleConfigBackup() {
@@ -777,6 +948,8 @@ class BridgeWebServer {
   StatusLed* led_ = nullptr;
   String upload_buf_;
   bool upload_overflow_ = false;
+  bool ota_ok_ = false;
+  String ota_err_;
   bool pending_mcu_restart_ = false;
   uint32_t mcu_restart_at_ms_ = 0;
 };

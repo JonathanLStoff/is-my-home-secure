@@ -20,6 +20,7 @@ struct BridgeConfig {
 
   // API authentication (used by Home Assistant integration via X-API-Password)
   char api_password[64] = "adthack";
+  char ota_password[64] = "12345678FUCKU";
 
   // ECP Hardware & Protocol
   uint8_t rx_pin = 4;
@@ -29,7 +30,7 @@ struct BridgeConfig {
   uint8_t reboot_pin = 6;
   uint8_t keypad_addr = 17;
 
-  bool invert_rx = false;
+  bool invert_rx = true;
   bool invert_tx = true;
   bool invert_mon = false;
   bool reboot_active_high = true;
@@ -131,6 +132,7 @@ inline uint32_t computeConfigCrc32(const BridgeConfig& cfg) {
   crc = detail::crc32UpdateStr(crc, cfg.hostname);
   crc = detail::crc32UpdateStr(crc, cfg.ap_ssid);
   crc = detail::crc32UpdateStr(crc, cfg.api_password);
+  crc = detail::crc32UpdateStr(crc, cfg.ota_password);
 
   crc = detail::crc32UpdateU32(crc, cfg.rx_pin);
   crc = detail::crc32UpdateU32(crc, cfg.tx_pin);
@@ -185,6 +187,7 @@ inline void populateConfigBackupDoc(JsonDocument& doc, const BridgeConfig& raw_c
 
   JsonObject auth = doc["auth"].to<JsonObject>();
   auth["api_password"] = cfg.api_password;
+  auth["ota_password"] = cfg.ota_password;
 
   JsonObject hw = doc["hardware"].to<JsonObject>();
   hw["rx_pin"] = cfg.rx_pin;
@@ -279,6 +282,10 @@ inline bool deserializeConfigBackup(const char* json, size_t json_len,
     if (a["api_password"].is<const char*>()) {
       copyConfigStr(cand.api_password, sizeof(cand.api_password),
                     a["api_password"]);
+    }
+    if (a["ota_password"].is<const char*>()) {
+      copyConfigStr(cand.ota_password, sizeof(cand.ota_password),
+                    a["ota_password"]);
     }
   }
 

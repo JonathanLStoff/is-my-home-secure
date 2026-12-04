@@ -40,7 +40,7 @@ flowchart LR
     P_REB["GPIO 6 — Panel Reboot<br/>(Active-HIGH, 5000 ms)"]
     P_5V["5V Pin — Power In"]
     P_GND["GND Pin — Ground"]
-    P_RX["GPIO 4 — ECP RX<br/>(invert_rx = false)"]
+    P_RX["GPIO 4 — ECP RX<br/>(invert_rx = true)"]
     P_MON["GPIO 10 — ECP Monitor<br/>(invert_mon = false)"]
     P_TX["GPIO 5 — ECP TX<br/>(invert_tx = true)"]
     P_LED["GPIO 8 — Onboard WS2812<br/>Blue=Idle · Green=Sync · Red=Err"]
@@ -71,7 +71,7 @@ Work through these connections in order with panel AC + battery power disconnect
 | **1** | - [ ] | VISTA **Terminal 4** (`AUX -` Black) | Direct wire | **LM2596 `IN-`** | Establishes Common DC Ground |
 | **2** | - [ ] | VISTA **Terminal 5** (`AUX +` Red) | Direct wire | **LM2596 `IN+`** | `+12V–13.8V DC`; **power up & trim `OUT+` to `5.00V` before step 9!** |
 | **3** | - [ ] | **LM2596 `OUT-`** (Common GND) | Direct / bus bar | **ESP32-C6 `GND`** + **`2N3904` Pin 1 (`Emitter`)** + **Relay `GND`** | All grounds must be tied together |
-| **4** | - [ ] | VISTA **Terminal 7** (`Yellow`) | **1× `47kΩ` resistor** | **ESP32-C6 `GPIO 4`** (`ECP RX`) | Panel TX $\rightarrow$ ESP RX (`4800 8E2`, `invert_rx = false`) |
+| **4** | - [ ] | VISTA **Terminal 7** (`Yellow`) | **1× `47kΩ` resistor** | **ESP32-C6 `GPIO 4`** (`ECP RX`) | Panel TX $\rightarrow$ ESP RX (`4800 8E2`, `invert_rx = true`) |
 | **5** | - [ ] | VISTA **Terminal 6** (`Green`) | **1× `47kΩ` resistor** | **ESP32-C6 `GPIO 10`** (`ECP Monitor`) | Passively monitors physical / ADT keypad keypresses |
 | **6** | - [ ] | **ESP32-C6 `GPIO 5`** (`ECP TX`) | **1× `1kΩ` resistor** | **`2N3904` Pin 2 (`Base`)** | Inverted UART TX (`invert_tx = true`: idle `LOW` keeps transistor OFF) |
 | **7** | - [ ] | **`2N3904` Pin 3 (`Collector`)** | Direct wire | VISTA **Terminal 6** (`Green`) | Pulls Green bus to `GND` during keypad reply slots without back-feeding 12V |
@@ -98,4 +98,4 @@ Once powered on, check the ESP32-C6 onboard RGB LED (and `http://adthack.local:8
 | :--- | :--- | :--- |
 | **Flashing Blue (`1 Hz`)** | Booted & waiting for ECP frames | Normal when bench-testing unplugged; if wired to panel, check **Term 7 Yellow $\rightarrow$ `47kΩ` $\rightarrow$ `GPIO 4`** and **Term 4 Common `GND`** |
 | **Solid 50% Green** | **Good ECP Sync** | Valid checksum-verified `F7`/`F6` frames actively decoding at `4800 8-E-2` |
-| **Flashing Red (`4 Hz`)** | Framing / Parity / Bus Collision | Check `2N3904` E/B/C leg order, verify `invert_rx = false` & `invert_tx = true`, and check loose terminal screws |
+| **Flashing Red (`4 Hz`)** | Framing / Parity / Bus Collision | Check `2N3904` E/B/C leg order, verify `invert_rx = true` & `invert_tx = true`, and check loose terminal screws |

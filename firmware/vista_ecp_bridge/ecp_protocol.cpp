@@ -993,10 +993,34 @@ bool EcpEngine::armInstant(const char* code, uint32_t now_ms) {
   return queueKeys(buf, now_ms);
 }
 
+bool EcpEngine::armMax(const char* code, uint32_t now_ms) {
+  char buf[24];
+  if (code && strlen(code) >= 4) {
+    snprintf(buf, sizeof(buf), "%.8s4", code);
+  } else {
+    snprintf(buf, sizeof(buf), "#4");
+  }
+  return queueKeys(buf, now_ms);
+}
+
 bool EcpEngine::disarm(const char* code, uint32_t now_ms) {
   if (!code || strlen(code) < 4) return false;
   char buf[24];
   snprintf(buf, sizeof(buf), "%.8s1", code);
+  return queueKeys(buf, now_ms);
+}
+
+bool EcpEngine::toggleChime(const char* code, uint32_t now_ms) {
+  if (!code || strlen(code) < 4) return false;
+  char buf[24];
+  snprintf(buf, sizeof(buf), "%.8s9", code);
+  return queueKeys(buf, now_ms);
+}
+
+bool EcpEngine::bypassZone(const char* code, uint8_t zone, uint32_t now_ms) {
+  if (!code || strlen(code) < 4 || zone < 1 || zone > kMaxZones) return false;
+  char buf[24];
+  snprintf(buf, sizeof(buf), "%.8s6%02u", code, static_cast<unsigned>(zone));
   return queueKeys(buf, now_ms);
 }
 
@@ -1019,6 +1043,64 @@ bool EcpEngine::setInstallerCode(const char* new_code, uint32_t now_ms) {
   copySafe(state_.captured_installer_code,
            sizeof(state_.captured_installer_code), new_code);
   return queueKeys(buf, now_ms);
+}
+
+bool EcpEngine::setMasterCode(const char* inst_code, const char* new_code,
+                              uint32_t now_ms) {
+  if (!inst_code || strlen(inst_code) != 4 || !new_code ||
+      strlen(new_code) != 4) {
+    return false;
+  }
+  for (size_t i = 0; i < 4; ++i) {
+    if (!isdigit(static_cast<unsigned char>(inst_code[i])) ||
+        !isdigit(static_cast<unsigned char>(new_code[i]))) {
+      return false;
+    }
+  }
+  char buf[20];
+  snprintf(buf, sizeof(buf), "%s802%s", inst_code, new_code);
+  return queueKeys(buf, now_ms);
+}
+
+bool EcpEngine::deleteUserCode(const char* master_code, uint8_t slot,
+                               uint32_t now_ms) {
+  if (!master_code || strlen(master_code) != 4 || slot < 3 || slot > 33) {
+    return false;
+  }
+  for (size_t i = 0; i < 4; ++i) {
+    if (!isdigit(static_cast<unsigned char>(master_code[i]))) return false;
+  }
+  char buf[20];
+  snprintf(buf, sizeof(buf), "%s8%02u#0", master_code,
+           static_cast<unsigned>(slot));
+  return queueKeys(buf, now_ms);
+}
+
+bool EcpEngine::disarmAndResetPasscodes1234(const char* code, uint32_t now_ms) {
+  const char* pin = (code && strlen(code) == 4)
+                        ? code
+                        : (state_.captured_installer_code[0]
+                               ? state_.captured_installer_code
+                               : "");
+  if (pin[0] == '\0' && !state_.in_programming) {
+    return false;
+  }
+  char seq[48] = "";
+  if (!state_.disarmed && pin[0] != '\0') {
+    snprintf(seq, sizeof(seq), "%.4s1", pin);
+  }
+  size_t cur = strlen(seq);
+  if (state_.in_programming) {
+    snprintf(seq + cur, sizeof(seq) - cur, "*201234*9912348021234");
+  } else {
+    snprintf(seq + cur, sizeof(seq) - cur, "%.4s800*201234*9912348021234",
+             pin);
+  }
+  copySafe(state_.captured_installer_code,
+           sizeof(state_.captured_installer_code), "1234");
+  history_.push(now_ms, SignalSource::SYSTEM, 0xF6, "RESET_1234", nullptr, 0,
+                "Queued Disarm + Installer (*20) & Master (02) reset to 1234");
+  return queueKeys(seq, now_ms);
 }
 
 bool EcpEngine::disableDialerCallout(uint32_t now_ms) {

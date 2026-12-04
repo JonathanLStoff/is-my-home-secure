@@ -1,0 +1,169 @@
+{
+  "report_type": "vista20p_adt_ecp_function_dump",
+  "firmware_version": "1.0.0-esp32c6",
+  "uptime_ms": 117832,
+  "device_identity": {
+    "mcu": "ESP32-C6 (RISC-V Wi-Fi 6)",
+    "hostname": "adthack",
+    "sta_mac": "40:4C:CA:55:6C:CC",
+    "ap_mac": "40:4C:CA:55:6C:CD",
+    "ip": "192.168.1.168",
+    "virtual_keypad_addr": 17,
+    "pins": {
+      "ecp_rx": 4,
+      "ecp_tx": 5,
+      "ecp_monitor": 10,
+      "ws2812_led": 8,
+      "panel_reboot_relay": 6
+    }
+  },
+  "arm_disarm_capabilities": {
+    "current_state": "disarmed",
+    "ready_to_arm": true,
+    "lcd_line1": "FAULT 100 RF    ",
+    "lcd_line2": "RECEIVER        ",
+    "commands": {
+      "arm_away": "[4-digit PIN] + 2 (or Quick Arm #2)",
+      "arm_stay": "[4-digit PIN] + 3 (or Quick Arm #3)",
+      "arm_night": "[4-digit PIN] + 33",
+      "arm_instant": "[4-digit PIN] + 7",
+      "arm_maximum": "[4-digit PIN] + 4",
+      "disarm": "[4-digit PIN] + 1",
+      "toggle_chime": "[4-digit PIN] + 9",
+      "bypass_zone": "[4-digit PIN] + 6 + [2-digit Zone]"
+    }
+  },
+  "zone_telemetry": [
+    {
+      "zone": 1,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 2,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 3,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 4,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 5,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 6,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 7,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 8,
+      "type": "vista_hardwired_loop",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 0,
+      "last_change_ms": 0
+    },
+    {
+      "zone": 10,
+      "type": "ecp_expander_or_rf",
+      "state": "CLOSED",
+      "bypass": false,
+      "check_trouble": false,
+      "alarm": false,
+      "fault_count": 2,
+      "last_change_ms": 95973
+    }
+  ],
+  "dialer_lockout_and_callout": {
+    "dialer_disable_macro_sent": false,
+    "in_programming_mode": false,
+    "clear_primary_phone": "*41*",
+    "clear_secondary_phone": "*42*",
+    "disable_ip_gsm_lrr_communicator": "*29 0",
+    "power_up_installer_recovery": "Pulse GPIO6 reboot relay -> inject simultaneous *+# (0x0C) within 50s -> enters field 20 unless exited via *98",
+    "safe_exit_command": "*99 (never *98)"
+  },
+  "passcode_management": {
+    "captured_installer_code": "",
+    "common_defaults": {
+      "adt_vista": "6321",
+      "honeywell_factory": "4112",
+      "adt_command_7_touchscreen": "1111 / 2222 / 1234"
+    },
+    "read_installer_code_seq": "#20 (reads 4 two-digit frames on F7 LCD)",
+    "set_installer_code_seq": "*20 + [4-digit PIN]",
+    "set_master_code_from_installer": "[Installer PIN] + 8 + 02 + [New 4-digit Master PIN]",
+    "set_user_code_seq": "[Master PIN] + 8 + [User 03..33] + [4-digit PIN]",
+    "delete_user_code_seq": "[Master PIN] + 8 + [User 03..33] + # + 0"
+  },
+  "peripheral_and_command7_inferences": {
+    "target_panel_board": "Honeywell/Ademco VISTA-20P (SAVS20P5 / WA3000-9.12)",
+    "active_keypad_bitmask_hex": "0x103f0000",
+    "observed_ecp_addresses": [
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      28
+    ],
+    "aui_touchscreen_detected": false,
+    "lrr_cellguard_detected": true,
+    "rf_or_zone_expander_detected": false,
+    "ac_power_present": true,
+    "backup_battery_low": false,
+    "adt_command_7_relationship": "VISTA-20P brain supplies 12V-13.8V AUX DC bus power and terminates legacy wired contact loops bridged into the ADT Command 7\" (Qolsys-based) panel via wired-to-wireless takeover/ECP bus."
+  }
+}

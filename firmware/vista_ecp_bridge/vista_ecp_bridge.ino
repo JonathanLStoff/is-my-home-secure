@@ -39,6 +39,18 @@ void onEngineStateEvent(const char* event_type, int zone_id, void* /*ctx*/) {
   g_mqtt.onEngineEvent(event_type, zone_id);
 }
 
+void ecpPollTask(void* /*arg*/) {
+  for (;;) {
+    uint32_t now_ms = millis();
+    g_ecp_hw.lock();
+    g_ecp_hw.poll(now_ms);
+    vista::LedState led_state = g_engine.computeLedState(now_ms);
+    g_ecp_hw.unlock();
+    g_led.update(led_state, now_ms);
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+}
+
 }  // namespace
 
 void setup() {
@@ -81,14 +93,12 @@ void setup() {
       g_config.hostname, g_net.currentIp().c_str(), g_net.staMac(), crc_hex,
       static_cast<unsigned long>(ESP.getFreeHeap()));
   g_cli.printlnBoth(boot_line);
+
+  xTaskCreate(ecpPollTask, "ecp_poll", 4096, nullptr, 2, nullptr);
 }
 
 void loop() {
   uint32_t now_ms = millis();
-
-  g_ecp_hw.poll(now_ms);
-  vista::LedState led_state = g_engine.computeLedState(now_ms);
-  g_led.update(led_state, now_ms);
 
   g_net.poll(now_ms);
   g_web.poll();
@@ -97,20 +107,45 @@ void loop() {
 
   if ((now_ms - g_last_heartbeat_ms) >= 10000) {
     g_last_heartbeat_ms = now_ms;
+    g_ecp_hw.lock();
+    vista::LedState led_state = g_engine.computeLedState(now_ms);
+    bool synced = g_engine.state().ecp_synced;
+    const char* alarm_st = vista::EcpEngine::alarmStateString(g_engine.state());
+    uint32_t rx_ok = g_engine.state().rx_frames_ok;
+    uint32_t tx_ok = g_engine.state().tx_frames_sent;
+    uint32_t p_err = g_engine.state().parity_errors;
+    uint32_t f_err = g_engine.state().framing_errors;
+    g_ecp_hw.unlock();
+
     char hb[200];
     snprintf(
         hb, sizeof(hb),
         "[STATUS] up=%lus led=%s ecp_sync=%d state=%s rx=%lu tx=%lu ip=%s ap=%d heap=%lu",
         static_cast<unsigned long>(now_ms / 1000UL),
         vista::EcpEngine::ledStateString(led_state),
-        g_engine.state().ecp_synced ? 1 : 0,
-        vista::EcpEngine::alarmStateString(g_engine.state()),
-        static_cast<unsigned long>(g_engine.state().rx_frames_ok),
-        static_cast<unsigned long>(g_engine.state().tx_frames_sent),
+        synced ? 1 : 0, alarm_st,
+        static_cast<unsigned long>(rx_ok),
+        static_cast<unsigned long>(tx_ok),
         g_net.currentIp().c_str(), g_net.isApActive() ? 1 : 0,
         static_cast<unsigned long>(ESP.getFreeHeap()));
     g_cli.printlnBoth(hb);
+    if (!synced) {
+      char diag[200];
+      snprintf(
+          diag, sizeof(diag),
+          "[ECP-DIAG] rx_lvl=%d mon_lvl=%d edges_5s=%lu min_pulse=%luus "
+          "mon_edges=%lu inv_rx=%d parity_err=%lu frame_err=%lu err_byte=0x%02X",
+          g_ecp_hw.diagRxLevel(), g_ecp_hw.diagMonLevel(),
+          static_cast<unsigned long>(g_ecp_hw.diagEdges5s()),
+          static_cast<unsigned long>(g_ecp_hw.diagMinPulseUs()),
+          static_cast<unsigned long>(g_ecp_hw.diagMonEdges5s()),
+          g_config.invert_rx ? 1 : 0,
+          static_cast<unsigned long>(p_err),
+          static_cast<unsigned long>(f_err),
+          g_ecp_hw.diagLastErrByte());
+      g_cli.printlnBoth(diag);
+    }
   }
 
-  delay(1);
+  delay(2);
 }

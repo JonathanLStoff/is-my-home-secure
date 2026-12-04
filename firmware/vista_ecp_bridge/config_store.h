@@ -26,6 +26,8 @@ class ConfigStore {
     readStr(prefs, "ap_ssid", loaded.ap_ssid, sizeof(loaded.ap_ssid));
     readStr(prefs, "api_pass", loaded.api_password,
             sizeof(loaded.api_password));
+    readStr(prefs, "ota_pass", loaded.ota_password,
+            sizeof(loaded.ota_password));
 
     loaded.rx_pin = prefs.getUChar("rx_pin", loaded.rx_pin);
     loaded.tx_pin = prefs.getUChar("tx_pin", loaded.tx_pin);
@@ -93,6 +95,7 @@ class ConfigStore {
     prefs.putString("hostname", cfg.hostname);
     prefs.putString("ap_ssid", cfg.ap_ssid);
     prefs.putString("api_pass", cfg.api_password);
+    prefs.putString("ota_pass", cfg.ota_password);
 
     prefs.putUChar("rx_pin", cfg.rx_pin);
     prefs.putUChar("tx_pin", cfg.tx_pin);

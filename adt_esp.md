@@ -170,6 +170,10 @@ If the existing ADT installer code (commonly `6321` on ADT panels or `4112` Hone
    * *(Note: Address `16` is always enabled by default; `*190`–`*196` correspond to keypad addresses `17`–`23`).*
 6. **Exit Installer Programming Safely (`*99`):**
    * Always exit with **`*` `9` `9`**, which allows future re-entry via `[Installer Code] + 800` **and** via the `*` + `#` power-up window. *(Never exit with `*98`, which inhibits `*` + `#` power-up entry).*
+7. **Disarm & Reset Passcodes to `1234` (`reset_passcodes_1234`):**
+   * Available on the Web UI (**Dashboard** & **Function Dump** tabs) and via `POST /api/command` (`{"action":"reset_passcodes_1234","code":"<current_4digit_installer_pin>"}`).
+   * If armed and a 4-digit PIN is supplied, queues `[PIN] + 1` to disarm first, then enters installer programming (`[PIN] + 800` if not already in programming), sets the **Installer Code (`*20`)** to `1234`, exits safely via `*99`, and sets the **Master Code (slot `02`)** to `1234` (`1234 + 8 + 02 + 1234`).
+   * *(Note: VISTA-20P rejects duplicate codes across user slots, so setting both Installer `*20` and Master `02` to `1234` — and using **Delete Slot** `[Master] + 8 + [03..33] + # + 0` to clear other user slots — is the standard reset procedure).*
 
 ---
 
@@ -210,4 +214,12 @@ make flash-nostub  # Force --no-stub upload @ 115200 baud (bypasses USB-UART stu
 make monitor       # Open 115200-baud interactive serial console
 make backup        # Export persistent NVS config backup to backup/adthack-config-backup.json
 make restore       # Restore NVS config backup from backup/adthack-config-backup.json
+```
+
+### Wi-Fi OTA Firmware Flashing (`POST /api/ota`)
+You can flash a compiled `build/esp32c6/vista_ecp_bridge.ino.bin` over Wi-Fi from the Web UI (**Backup & Restore → Flash Firmware Over Wi-Fi (OTA)**) or via `curl`:
+```bash
+curl -X POST http://adthack.local:8080/api/ota \
+  -H "X-OTA-Password: 12345678FUCKU" \
+  -F "firmware=@build/esp32c6/vista_ecp_bridge.ino.bin"
 ```
