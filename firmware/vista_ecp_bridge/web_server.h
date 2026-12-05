@@ -40,6 +40,7 @@ class BridgeWebServer {
     server_.on("/api/command", HTTP_POST, [this]() { handleCommand(); });
     server_.on("/api/reboot", HTTP_POST, [this]() { handleReboot(); });
     server_.on("/api/selftest", HTTP_POST, [this]() { handleSelfTest(); });
+    server_.on("/api/bus-timing", HTTP_GET, [this]() { handleBusTiming(); });
     server_.on("/api/history", HTTP_GET, [this]() { handleHistory(); });
     server_.on("/api/history/clear", HTTP_POST, [this]() {
       if (!checkOptionalAuth()) return;
@@ -405,6 +406,23 @@ class BridgeWebServer {
     resp["ecp_sync_ok"] = st_res.ecp_sync_ok;
     resp["summary"] = st_res.summary;
     hw_->unlock();
+    String out;
+    serializeJson(resp, out);
+    server_.send(200, "application/json", out);
+  }
+
+  void handleBusTiming() {
+    if (!checkOptionalAuth()) return;
+    EcpHardware::RxPulse pulses[48];
+    size_t n = hw_->copyRecentRxPulses(pulses, 48);
+    JsonDocument resp;
+    resp["ok"] = true;
+    JsonArray arr = resp["pulses"].to<JsonArray>();
+    for (size_t i = 0; i < n; ++i) {
+      JsonObject o = arr.add<JsonObject>();
+      o["lvl"] = pulses[i].level;
+      o["us"] = pulses[i].dur_us;
+    }
     String out;
     serializeJson(resp, out);
     server_.send(200, "application/json", out);

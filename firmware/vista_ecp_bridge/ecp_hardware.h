@@ -216,6 +216,22 @@ class EcpHardware {
   int diagRxLevel() const { return gpio_get_level(static_cast<gpio_num_t>(cfg_.rx_pin)); }
   int diagMonLevel() const { return gpio_get_level(static_cast<gpio_num_t>(cfg_.monitor_pin)); }
 
+  struct RxPulse {
+    uint32_t dur_us;
+    uint8_t level;
+  };
+  size_t copyRecentRxPulses(RxPulse* out, size_t max_n) const {
+    size_t n = 0;
+    size_t head = rx_pulse_head_;
+    size_t start = (head >= max_n) ? (head - max_n) : 0;
+    for (size_t i = start; i < head && n < max_n; ++i) {
+      out[n].dur_us = rx_pulses_[i & (kRxPulseCap - 1)].dur_us;
+      out[n].level = rx_pulses_[i & (kRxPulseCap - 1)].level;
+      n++;
+    }
+    return n;
+  }
+
   void lock() {
     if (engine_mux_) xSemaphoreTake(engine_mux_, portMAX_DELAY);
   }
@@ -277,6 +293,14 @@ class EcpHardware {
     uint32_t dt = now_us - self->rx_last_edge_us_;
     if (self->rx_last_edge_us_ != 0 && dt >= 5 && dt < self->rx_min_pulse_us_) {
       self->rx_min_pulse_us_ = dt;
+    }
+    if (self->rx_last_edge_us_ != 0) {
+      int raw = gpio_get_level(static_cast<gpio_num_t>(self->cfg_.rx_pin));
+      uint8_t prev_lvl = self->cfg_.invert_rx ? (raw ? 1 : 0) : (raw ? 0 : 1);
+      size_t idx = self->rx_pulse_head_ & (kRxPulseCap - 1);
+      self->rx_pulses_[idx].dur_us = dt;
+      self->rx_pulses_[idx].level = prev_lvl;
+      self->rx_pulse_head_++;
     }
     self->rx_last_edge_us_ = now_us;
     self->rx_edge_count_++;
@@ -342,14 +366,24 @@ class EcpHardware {
           uart_flush_input(UART_NUM_1);
           break;
         }
-        case UART_FRAME_ERR:
-          // Ignore isolated break/sync pulses at 0x00 during ECP address polling unless persistent
-          frame_err_streak_++;
-          if (frame_err_streak_ >= 4) {
-            engine_->reportFramingError(now_ms, "RX(GPIO4)");
-            frame_err_streak_ = 0;
+        case UART_BREAK:
+        case UART_FRAME_ERR: {
+          // VISTA-20P sends a ~12ms LOW break on Yellow right before its keypad poll slots.
+          if (ev.type == UART_FRAME_ERR) {
+            uint8_t dummy = 0;
+            uart_read_bytes(UART_NUM_1, &dummy, 1, 0);
+            frame_err_streak_++;
+            if (frame_err_streak_ >= 12) {
+              engine_->reportFramingError(now_ms, "RX(GPIO4)");
+              frame_err_streak_ = 0;
+            }
+          }
+          if (engine_->state().ecp_synced && engine_->hasPendingKeys() &&
+              (now_ms - last_poll_req_ms_) > 150) {
+            sendPollRequestPulse(now_ms);
           }
           break;
+        }
         case UART_FIFO_OVF:
         case UART_BUFFER_FULL:
           uart_flush_input(UART_NUM_1);
@@ -398,22 +432,40 @@ class EcpHardware {
     return static_cast<uint8_t>(0xFFU ^ (1U << (addr - 16)));
   }
 
+  void sendPollRequestPulse(uint32_t now_ms) {
+    // Bus-timing capture showed a 4,102 us Yellow LOW sync pulse followed by an
+    // 830 us HIGH window before the next frame starts. Pulse Green LOW for 400 us
+    // immediately inside that 830 us window to request an F6 keypad poll.
+    suppress_mon_until_ms_ = now_ms + 20;
+
+    gpio_num_t tx_g = static_cast<gpio_num_t>(cfg_.tx_pin);
+    int active_lvl = cfg_.invert_tx ? 1 : 0;
+    int inactive_lvl = cfg_.invert_tx ? 0 : 1;
+
+    esp_rom_delay_us(100);
+    gpio_reset_pin(tx_g);
+    gpio_set_direction(tx_g, GPIO_MODE_OUTPUT);
+    gpio_set_level(tx_g, active_lvl);
+    esp_rom_delay_us(400);
+    gpio_set_level(tx_g, inactive_lvl);
+
+    uart_set_pin(UART_NUM_1, cfg_.tx_pin, cfg_.rx_pin, UART_PIN_NO_CHANGE,
+                 UART_PIN_NO_CHANGE);
+    uint32_t inv_mask = 0;
+    if (cfg_.invert_rx) inv_mask |= UART_SIGNAL_RXD_INV;
+    if (cfg_.invert_tx) inv_mask |= UART_SIGNAL_TXD_INV;
+    uart_set_line_inverse(UART_NUM_1, inv_mask);
+
+    last_poll_req_ms_ = now_ms;
+  }
+
   void processPollRequestPulse(uint32_t now_ms) {
     if (!engine_ || !engine_->hasPendingKeys()) return;
-    // Request an F6 poll for our keypad address across the 3 VISTA poll group slots
-    // (0..7, 8..15, 16..23 -> e.g. {0xFF, 0xFF, 0xFD} for keypad address 17).
     if (engine_->state().ecp_synced &&
-        (now_ms - last_poll_req_ms_) > 250 &&
+        (now_ms - last_poll_req_ms_) > 350 &&
         (now_ms - last_rx_activity_ms_) >= 4 &&
         (now_ms - last_rx_activity_ms_) <= 18) {
-      uint8_t addr = cfg_.keypad_addr;
-      uint8_t masks[3] = {addrPollMaskSlot0(addr), addrPollMaskSlot1(addr),
-                          addrPollMaskSlot2(addr)};
-      size_t nbytes = (addr < 8) ? 1 : ((addr < 16) ? 2 : 3);
-      suppress_mon_until_ms_ = now_ms + 20;
-      uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(masks),
-                       nbytes);
-      last_poll_req_ms_ = now_ms;
+      sendPollRequestPulse(now_ms);
     }
   }
 
@@ -528,6 +580,10 @@ class EcpHardware {
   uint32_t last_diag_mon_edges_ = 0;
   uint8_t last_err_byte_ = 0;
   uint32_t err_byte_count_ = 0;
+
+  static constexpr size_t kRxPulseCap = 64;
+  volatile RxPulse rx_pulses_[kRxPulseCap];
+  volatile size_t rx_pulse_head_ = 0;
 
   bool reboot_active_ = false;
   uint32_t reboot_end_ms_ = 0;
