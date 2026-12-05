@@ -1062,6 +1062,24 @@ bool EcpEngine::setMasterCode(const char* inst_code, const char* new_code,
   return queueKeys(buf, now_ms);
 }
 
+bool EcpEngine::setUserCode(const char* master_code, uint8_t slot,
+                            const char* new_code, uint32_t now_ms) {
+  if (!master_code || strlen(master_code) != 4 || slot < 3 || slot > 33 ||
+      !new_code || strlen(new_code) != 4) {
+    return false;
+  }
+  for (size_t i = 0; i < 4; ++i) {
+    if (!isdigit(static_cast<unsigned char>(master_code[i])) ||
+        !isdigit(static_cast<unsigned char>(new_code[i]))) {
+      return false;
+    }
+  }
+  char buf[24];
+  snprintf(buf, sizeof(buf), "%s8%02u%s", master_code,
+           static_cast<unsigned>(slot), new_code);
+  return queueKeys(buf, now_ms);
+}
+
 bool EcpEngine::deleteUserCode(const char* master_code, uint8_t slot,
                                uint32_t now_ms) {
   if (!master_code || strlen(master_code) != 4 || slot < 3 || slot > 33) {

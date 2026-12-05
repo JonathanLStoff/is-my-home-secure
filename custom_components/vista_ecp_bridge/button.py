@@ -8,6 +8,7 @@ from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -27,6 +28,11 @@ async def async_setup_entry(
             VistaRebootPanelButton(coordinator, installer_entry=False),
             VistaRebootPanelButton(coordinator, installer_entry=True),
             VistaDumpFunctionsButton(coordinator),
+            VistaArmPresetButton(coordinator, "arm_instant", "Arm Instant", "mdi:shield-lock-outline"),
+            VistaArmPresetButton(coordinator, "arm_max", "Arm Maximum", "mdi:shield-alert"),
+            VistaCommandButton(coordinator, "read_installer_code", "Read Installer Code (#20)", "mdi:key-search"),
+            VistaCommandButton(coordinator, "exit_programming", "Exit Programming (*99)", "mdi:exit-to-app"),
+            VistaDisableDialerButton(coordinator),
         ]
     )
 
@@ -85,3 +91,65 @@ class VistaDumpFunctionsButton(VistaEcpEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_trigger_function_dump()
+
+
+class VistaArmPresetButton(VistaEcpEntity, ButtonEntity):
+    """Quick-arm preset button (Arm Instant / Arm Maximum)."""
+
+    def __init__(
+        self,
+        coordinator: VistaEcpDataUpdateCoordinator,
+        action: str,
+        name: str,
+        icon: str,
+    ) -> None:
+        super().__init__(coordinator, action)
+        self._action = action
+        self._attr_name = name
+        self._attr_icon = icon
+
+    async def async_press(self) -> None:
+        await self.coordinator.client.async_send_command(self._action)
+        await self.coordinator.async_request_refresh()
+
+
+class VistaCommandButton(VistaEcpEntity, ButtonEntity):
+    """Diagnostic/programming button executing a parameterless bridge command."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self,
+        coordinator: VistaEcpDataUpdateCoordinator,
+        action: str,
+        name: str,
+        icon: str,
+    ) -> None:
+        super().__init__(coordinator, action)
+        self._action = action
+        self._attr_name = name
+        self._attr_icon = icon
+
+    async def async_press(self) -> None:
+        await self.coordinator.client.async_send_command(self._action)
+        await self.coordinator.async_request_refresh()
+
+
+class VistaDisableDialerButton(VistaEcpEntity, ButtonEntity):
+    """Guarded button to clear *41/*42 phone numbers and disable LRR (*29 0)."""
+
+    _attr_name = "Disable Dialer / LRR (Guarded)"
+    _attr_icon = "mdi:phone-off-outline"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: VistaEcpDataUpdateCoordinator) -> None:
+        super().__init__(coordinator, "disable_dialer")
+
+    async def async_press(self) -> None:
+        if not self.panel_data.get("in_programming", False):
+            raise HomeAssistantError(
+                "Panel must be in installer programming mode (*+#) before disabling dialer/LRR."
+            )
+        await self.coordinator.client.async_disable_dialer()
+        await self.coordinator.client.async_exit_programming()
+        await self.coordinator.async_request_refresh()

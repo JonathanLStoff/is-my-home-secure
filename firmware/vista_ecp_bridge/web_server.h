@@ -39,6 +39,7 @@ class BridgeWebServer {
     server_.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
     server_.on("/api/command", HTTP_POST, [this]() { handleCommand(); });
     server_.on("/api/reboot", HTTP_POST, [this]() { handleReboot(); });
+    server_.on("/api/selftest", HTTP_POST, [this]() { handleSelfTest(); });
     server_.on("/api/history", HTTP_GET, [this]() { handleHistory(); });
     server_.on("/api/history/clear", HTTP_POST, [this]() {
       if (!checkOptionalAuth()) return;
@@ -169,6 +170,12 @@ class BridgeWebServer {
     panel["line1"] = st.line1;
     panel["line2"] = st.line2;
     panel["active_keypad_mask"] = st.active_keypad_mask;
+    JsonArray obs_addrs = panel["observed_ecp_addresses"].to<JsonArray>();
+    for (uint8_t addr = 16; addr <= 23; ++addr) {
+      if (st.active_keypad_mask & (1UL << addr)) obs_addrs.add(addr);
+    }
+    if (st.lrr_detected) obs_addrs.add(28);
+    if (st.aui_detected) obs_addrs.add(1);
     panel["aui_detected"] = st.aui_detected;
     panel["lrr_detected"] = st.lrr_detected;
     panel["rf_expander_detected"] = st.rf_expander_detected;
@@ -211,6 +218,21 @@ class BridgeWebServer {
     mq["port"] = cfg_->mqtt_port;
     mq["user"] = cfg_->mqtt_user;
     mq["prefix"] = cfg_->mqtt_prefix;
+
+    JsonObject st_obj = doc["selftest"].to<JsonObject>();
+    const WiringSelfTestResult& st_res = hw_->selfTestResult();
+    st_obj["completed"] = st_res.completed;
+    st_obj["all_ok"] = st_res.all_ok;
+    st_obj["timestamp_ms"] = st_res.timestamp_ms;
+    st_obj["rx_ok"] = st_res.rx_ok;
+    st_obj["rx_detail"] = st_res.rx_detail;
+    st_obj["mon_ok"] = st_res.mon_ok;
+    st_obj["mon_idle_level"] = st_res.mon_idle_level;
+    st_obj["mon_detail"] = st_res.mon_detail;
+    st_obj["tx_loopback_ok"] = st_res.tx_loopback_ok;
+    st_obj["tx_detail"] = st_res.tx_detail;
+    st_obj["ecp_sync_ok"] = st_res.ecp_sync_ok;
+    st_obj["summary"] = st_res.summary;
 
     JsonObject cf = doc["config"].to<JsonObject>();
     cf["wifi_ssid"] = cfg_->wifi_ssid;
@@ -300,6 +322,11 @@ class BridgeWebServer {
       ok = engine_->setMasterCode(inst_code, code, now_ms);
       msg = ok ? "Queued Master Code (slot 02) update"
                : "4-digit Installer PIN and new Master PIN required";
+    } else if (strcmp(action, "set_user_code") == 0) {
+      const char* new_code = doc["new_code"] | "";
+      ok = engine_->setUserCode(code, slot, new_code, now_ms);
+      msg = ok ? (String("Queued user code update for slot ") + slot)
+               : "4-digit Master PIN, slot (3..33), and 4-digit new_code required";
     } else if (strcmp(action, "delete_user_code") == 0) {
       ok = engine_->deleteUserCode(code, slot, now_ms);
       msg = ok ? (String("Queued delete for user slot ") + slot)
@@ -354,6 +381,30 @@ class BridgeWebServer {
         installer_entry
             ? "Panel power-cycle started; will inject *+# chord on bus sync"
             : "Panel power-cycle relay pulsed";
+    String out;
+    serializeJson(resp, out);
+    server_.send(200, "application/json", out);
+  }
+
+  void handleSelfTest() {
+    if (!checkOptionalAuth()) return;
+    hw_->lock();
+    const WiringSelfTestResult& st_res = hw_->runWiringSelfTest(millis());
+    JsonDocument resp;
+    resp["ok"] = true;
+    resp["completed"] = st_res.completed;
+    resp["all_ok"] = st_res.all_ok;
+    resp["timestamp_ms"] = st_res.timestamp_ms;
+    resp["rx_ok"] = st_res.rx_ok;
+    resp["rx_detail"] = st_res.rx_detail;
+    resp["mon_ok"] = st_res.mon_ok;
+    resp["mon_idle_level"] = st_res.mon_idle_level;
+    resp["mon_detail"] = st_res.mon_detail;
+    resp["tx_loopback_ok"] = st_res.tx_loopback_ok;
+    resp["tx_detail"] = st_res.tx_detail;
+    resp["ecp_sync_ok"] = st_res.ecp_sync_ok;
+    resp["summary"] = st_res.summary;
+    hw_->unlock();
     String out;
     serializeJson(resp, out);
     server_.send(200, "application/json", out);

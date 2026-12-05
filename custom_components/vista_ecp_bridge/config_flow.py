@@ -19,6 +19,7 @@ from .api import (
 )
 from .const import (
     CONF_API_PASSWORD,
+    CONF_DEFAULT_PIN,
     DEFAULT_API_PASSWORD,
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -36,6 +37,12 @@ class VistaEcpBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for VISTA-20P & ADT ECP Bridge."""
 
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> config_entries.OptionsFlow:
+        return VistaEcpOptionsFlow(config_entry)
 
     def __init__(self) -> None:
         super().__init__()
@@ -190,4 +197,28 @@ class VistaEcpBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "hostname": self._discovered_hostname,
             },
             errors=errors,
+        )
+
+
+class VistaEcpOptionsFlow(config_entries.OptionsFlow):
+    """Options flow for default PIN used by Chime and Zone Bypass switches."""
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        self._config_entry = config_entry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+        current_pin = str(
+            self._config_entry.options.get(CONF_DEFAULT_PIN)
+            or self._config_entry.data.get(CONF_DEFAULT_PIN)
+            or ""
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {vol.Optional(CONF_DEFAULT_PIN, default=current_pin): str}
+            ),
         )

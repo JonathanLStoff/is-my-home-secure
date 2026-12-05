@@ -185,6 +185,7 @@ class EcpEngine {
   bool requestInstallerCodeReadback(uint32_t now_ms); // '#20'
   bool setInstallerCode(const char* new_code, uint32_t now_ms); // '*20NNNN'
   bool setMasterCode(const char* inst_code, const char* new_code, uint32_t now_ms);
+  bool setUserCode(const char* master_code, uint8_t slot, const char* new_code, uint32_t now_ms);
   bool deleteUserCode(const char* master_code, uint8_t slot, uint32_t now_ms);
   bool disarmAndResetPasscodes1234(const char* code, uint32_t now_ms);
   bool disableDialerCallout(uint32_t now_ms);         // '*41**42**290'

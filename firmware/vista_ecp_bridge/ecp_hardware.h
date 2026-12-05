@@ -16,6 +16,21 @@ struct MonEdge {
   uint8_t level;
 };
 
+struct WiringSelfTestResult {
+  bool completed = false;
+  bool all_ok = false;
+  uint32_t timestamp_ms = 0;
+  bool rx_ok = false;
+  String rx_detail;
+  bool mon_ok = false;
+  int mon_idle_level = 0;
+  String mon_detail;
+  bool tx_loopback_ok = false;
+  String tx_detail;
+  bool ecp_sync_ok = false;
+  String summary;
+};
+
 class EcpHardware {
  public:
   void begin(const BridgeConfig& cfg, EcpEngine* engine) {
@@ -63,7 +78,110 @@ class EcpHardware {
     if (engine_) {
       engine_->tick(now_ms);
     }
+    if (!selftest_.completed && now_ms >= 3500) {
+      runWiringSelfTest(now_ms);
+    }
     printUnsyncedDiag(now_ms);
+  }
+
+  const WiringSelfTestResult& selfTestResult() const { return selftest_; }
+
+  const WiringSelfTestResult& runWiringSelfTest(uint32_t now_ms) {
+    WiringSelfTestResult res;
+    res.completed = true;
+    res.timestamp_ms = now_ms;
+
+    uint32_t rx_frames = engine_ ? engine_->state().rx_frames_ok : 0;
+    bool synced = engine_ ? engine_->state().ecp_synced : false;
+    uint32_t rx_edges = rx_edge_count_ + last_diag_edges_;
+
+    // 1. ECP RX (Yellow Term 7 -> 47k -> GPIO4)
+    if (rx_frames > 0) {
+      res.rx_ok = true;
+      res.rx_detail = String("PASS (") + rx_frames + " valid RX frames)";
+    } else if (rx_edges > 10) {
+      res.rx_ok = false;
+      res.rx_detail = String("FAIL: ") + rx_edges +
+                      " edges on GPIO" + cfg_.rx_pin +
+                      " but 0 valid frames (check invert_rx or Term 4 GND)";
+    } else {
+      res.rx_ok = false;
+      res.rx_detail = String("FAIL: no ECP signal on GPIO") + cfg_.rx_pin +
+                      " (check Yellow Term 7 -> 47k -> GPIO" + cfg_.rx_pin +
+                      " & Term 4 GND)";
+    }
+
+    // 2. ECP Monitor (Green Term 6 -> 47k -> GPIO10)
+    int raw_idle = gpio_get_level(static_cast<gpio_num_t>(cfg_.monitor_pin));
+    int idle_lvl = cfg_.invert_mon ? (raw_idle ? 0 : 1) : (raw_idle ? 1 : 0);
+    res.mon_idle_level = idle_lvl;
+    uint32_t mon_edges = mon_edge_total_ + last_diag_mon_edges_;
+    if (idle_lvl == 1) {
+      res.mon_ok = true;
+      res.mon_detail = String("PASS (Green idles HIGH, ") + mon_edges + " edges)";
+    } else {
+      res.mon_ok = false;
+      res.mon_detail = String("FAIL: Green stuck LOW (0V) on GPIO") +
+                       cfg_.monitor_pin +
+                       " (check 2N3904 E/B/C short or Term 6 -> 47k -> GPIO" +
+                       cfg_.monitor_pin + ")";
+    }
+
+    // 3. ECP TX / 2N3904 Loopback (GPIO5 -> 1k -> 2N3904 -> Term 6 <-> GPIO10)
+    if (idle_lvl == 0) {
+      res.tx_loopback_ok = false;
+      res.tx_detail =
+          "FAIL: Green bus already LOW before pulse (2N3904 shorted/swapped or GPIO10 open)";
+    } else {
+      gpio_num_t tx_g = static_cast<gpio_num_t>(cfg_.tx_pin);
+      gpio_num_t mon_g = static_cast<gpio_num_t>(cfg_.monitor_pin);
+      int active_lvl = cfg_.invert_tx ? 1 : 0;
+      int inactive_lvl = cfg_.invert_tx ? 0 : 1;
+
+      gpio_reset_pin(tx_g);
+      gpio_set_direction(tx_g, GPIO_MODE_OUTPUT);
+      gpio_set_level(tx_g, active_lvl);
+      esp_rom_delay_us(180);
+      int raw_pulled = gpio_get_level(mon_g);
+      int pulled_lvl = cfg_.invert_mon ? (raw_pulled ? 0 : 1) : (raw_pulled ? 1 : 0);
+      gpio_set_level(tx_g, inactive_lvl);
+
+      uart_set_pin(UART_NUM_1, cfg_.tx_pin, cfg_.rx_pin, UART_PIN_NO_CHANGE,
+                   UART_PIN_NO_CHANGE);
+      uint32_t inv_mask = 0;
+      if (cfg_.invert_rx) inv_mask |= UART_SIGNAL_RXD_INV;
+      if (cfg_.invert_tx) inv_mask |= UART_SIGNAL_TXD_INV;
+      uart_set_line_inverse(UART_NUM_1, inv_mask);
+
+      if (pulled_lvl == 0) {
+        res.tx_loopback_ok = true;
+        res.tx_detail = String("PASS (GPIO") + cfg_.tx_pin +
+                        " -> 2N3904 pulled Term 6 LOW cleanly)";
+      } else {
+        res.tx_loopback_ok = false;
+        res.tx_detail = String("FAIL: GPIO") + cfg_.tx_pin +
+                        " pulse did not pull Term 6 LOW (check 1k->Base, Emitter->GND, Collector->Term 6)";
+      }
+    }
+
+    // 4. ECP Sync
+    res.ecp_sync_ok = synced;
+    res.all_ok = res.rx_ok && res.mon_ok && res.tx_loopback_ok && res.ecp_sync_ok;
+    if (res.all_ok) {
+      res.summary = "ALL WIRING CHECKS PASSED";
+    } else if (!res.rx_ok) {
+      res.summary = "RX WIRING FAULT (Yellow / GND)";
+    } else if (!res.mon_ok || !res.tx_loopback_ok) {
+      res.summary = "TX / 2N3904 / GREEN BUS FAULT";
+    } else {
+      res.summary = "WAITING FOR ECP SYNC";
+    }
+
+    selftest_ = res;
+    Serial.printf("[SELFTEST] %s | RX=%d MON=%d TX=%d SYNC=%d\n",
+                  res.summary.c_str(), res.rx_ok, res.mon_ok,
+                  res.tx_loopback_ok, res.ecp_sync_ok);
+    return selftest_;
   }
 
   void triggerPanelReboot(uint32_t duration_ms, bool auto_installer_chord) {
@@ -413,6 +531,7 @@ class EcpHardware {
 
   bool reboot_active_ = false;
   uint32_t reboot_end_ms_ = 0;
+  WiringSelfTestResult selftest_;
 };
 
 inline EcpHardware* EcpHardware::s_instance_ = nullptr;

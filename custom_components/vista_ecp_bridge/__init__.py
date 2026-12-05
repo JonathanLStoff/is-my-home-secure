@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import voluptuous as vol
@@ -9,6 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import VistaEcpBridgeApiClient
@@ -17,9 +19,15 @@ from .const import (
     DEFAULT_PORT,
     DOMAIN,
     PLATFORMS,
+    SERVICE_BYPASS_ZONE,
+    SERVICE_CAPTURE_INSTALLER_CODE,
+    SERVICE_DELETE_USER_CODE,
+    SERVICE_DISABLE_DIALER,
     SERVICE_DUMP_FUNCTIONS,
     SERVICE_REBOOT_PANEL,
     SERVICE_SEND_KEYS,
+    SERVICE_SET_USER_CODE,
+    SERVICE_TOGGLE_CHIME,
 )
 from .coordinator import VistaEcpDataUpdateCoordinator
 
@@ -76,6 +84,57 @@ def _async_register_services(hass: HomeAssistant) -> None:
         for coord in _iter_coordinators(call):
             await coord.async_trigger_function_dump()
 
+    async def _handle_bypass_zone(call: ServiceCall) -> None:
+        code = str(call.data["code"])
+        zone = int(call.data["zone"])
+        for coord in _iter_coordinators(call):
+            await coord.client.async_bypass_zone(code, zone)
+            await coord.async_request_refresh()
+
+    async def _handle_toggle_chime(call: ServiceCall) -> None:
+        code = str(call.data["code"])
+        for coord in _iter_coordinators(call):
+            await coord.client.async_toggle_chime(code)
+            await coord.async_request_refresh()
+
+    async def _handle_capture_installer_code(call: ServiceCall) -> None:
+        exit_after = bool(call.data.get("exit_after", True))
+        for coord in _iter_coordinators(call):
+            await coord.client.async_read_installer_code()
+            await asyncio.sleep(4.0)
+            if exit_after:
+                await coord.client.async_exit_programming()
+            await coord.async_request_refresh()
+
+    async def _handle_set_user_code(call: ServiceCall) -> None:
+        master_code = str(call.data["master_code"])
+        slot = int(call.data["slot"])
+        new_code = str(call.data["new_code"])
+        for coord in _iter_coordinators(call):
+            await coord.client.async_set_user_code(master_code, slot, new_code)
+            await coord.async_request_refresh()
+
+    async def _handle_delete_user_code(call: ServiceCall) -> None:
+        master_code = str(call.data["master_code"])
+        slot = int(call.data["slot"])
+        for coord in _iter_coordinators(call):
+            await coord.client.async_delete_user_code(master_code, slot)
+            await coord.async_request_refresh()
+
+    async def _handle_disable_dialer(call: ServiceCall) -> None:
+        force = bool(call.data.get("force", False))
+        exit_after = bool(call.data.get("exit_after", True))
+        for coord in _iter_coordinators(call):
+            panel = (coord.data or {}).get("panel") or {}
+            if not force and not panel.get("in_programming", False):
+                raise HomeAssistantError(
+                    "Panel is not in programming mode; pass force=true or enter *+# first."
+                )
+            await coord.client.async_disable_dialer()
+            if exit_after:
+                await coord.client.async_exit_programming()
+            await coord.async_request_refresh()
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_SEND_KEYS,
@@ -104,6 +163,77 @@ def _async_register_services(hass: HomeAssistant) -> None:
         SERVICE_DUMP_FUNCTIONS,
         _handle_dump_functions,
         schema=vol.Schema({vol.Optional("entry_id"): str}),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_BYPASS_ZONE,
+        _handle_bypass_zone,
+        schema=vol.Schema(
+            {
+                vol.Required("code"): str,
+                vol.Required("zone"): vol.All(int, vol.Range(min=1, max=64)),
+                vol.Optional("entry_id"): str,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_TOGGLE_CHIME,
+        _handle_toggle_chime,
+        schema=vol.Schema(
+            {
+                vol.Required("code"): str,
+                vol.Optional("entry_id"): str,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CAPTURE_INSTALLER_CODE,
+        _handle_capture_installer_code,
+        schema=vol.Schema(
+            {
+                vol.Optional("exit_after", default=True): bool,
+                vol.Optional("entry_id"): str,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_USER_CODE,
+        _handle_set_user_code,
+        schema=vol.Schema(
+            {
+                vol.Required("master_code"): str,
+                vol.Required("slot"): vol.All(int, vol.Range(min=3, max=33)),
+                vol.Required("new_code"): str,
+                vol.Optional("entry_id"): str,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DELETE_USER_CODE,
+        _handle_delete_user_code,
+        schema=vol.Schema(
+            {
+                vol.Required("master_code"): str,
+                vol.Required("slot"): vol.All(int, vol.Range(min=3, max=33)),
+                vol.Optional("entry_id"): str,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DISABLE_DIALER,
+        _handle_disable_dialer,
+        schema=vol.Schema(
+            {
+                vol.Optional("force", default=False): bool,
+                vol.Optional("exit_after", default=True): bool,
+                vol.Optional("entry_id"): str,
+            }
+        ),
     )
 
 

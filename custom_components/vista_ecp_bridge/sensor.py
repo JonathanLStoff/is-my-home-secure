@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, SIGNAL_STRENGTH_DECIBELS_MILLIWATT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -29,6 +33,9 @@ async def async_setup_entry(
             VistaTroubleStatusSensor(coordinator),
             VistaChimeSensor(coordinator),
             VistaInstallerCodeSensor(coordinator),
+            VistaEcpRxFramesSensor(coordinator),
+            VistaEcpErrorsSensor(coordinator),
+            VistaWifiRssiSensor(coordinator),
         ]
     )
 
@@ -116,3 +123,81 @@ class VistaInstallerCodeSensor(VistaEcpEntity, SensorEntity):
     def native_value(self) -> str:
         code = str(self.panel_data.get("captured_installer_code", "")).strip()
         return code if code else "not_captured"
+
+
+class VistaEcpRxFramesSensor(VistaEcpEntity, SensorEntity):
+    """Total valid ECP frames received by the ESP32-C6 bridge."""
+
+    _attr_name = "ECP RX Frames"
+    _attr_icon = "mdi:counter"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, coordinator: VistaEcpDataUpdateCoordinator) -> None:
+        super().__init__(coordinator, "ecp_rx_frames")
+
+    @property
+    def native_value(self) -> int:
+        return int(self.panel_data.get("rx_frames", 0))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        p = self.panel_data
+        return {
+            "tx_frames": p.get("tx_frames", 0),
+            "mon_frames": p.get("mon_frames", 0),
+            "diag_edges_5s": p.get("diag_edges_5s", 0),
+            "diag_min_pulse_us": p.get("diag_min_pulse_us", 0),
+            "observed_ecp_addresses": p.get("observed_ecp_addresses", []),
+        }
+
+
+class VistaEcpErrorsSensor(VistaEcpEntity, SensorEntity):
+    """Total ECP bus checksum, framing, parity, and collision errors."""
+
+    _attr_name = "ECP Bus Errors"
+    _attr_icon = "mdi:alert-circle-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, coordinator: VistaEcpDataUpdateCoordinator) -> None:
+        super().__init__(coordinator, "ecp_bus_errors")
+
+    @property
+    def native_value(self) -> int:
+        p = self.panel_data
+        return (
+            int(p.get("checksum_errors", 0))
+            + int(p.get("framing_errors", 0))
+            + int(p.get("parity_errors", 0))
+            + int(p.get("collisions", 0))
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        p = self.panel_data
+        return {
+            "checksum_errors": p.get("checksum_errors", 0),
+            "framing_errors": p.get("framing_errors", 0),
+            "parity_errors": p.get("parity_errors", 0),
+            "collisions": p.get("collisions", 0),
+            "diag_err_byte_count": p.get("diag_err_byte_count", 0),
+        }
+
+
+class VistaWifiRssiSensor(VistaEcpEntity, SensorEntity):
+    """Wi-Fi signal strength (RSSI) reported by the ESP32-C6."""
+
+    _attr_name = "Wi-Fi Signal"
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: VistaEcpDataUpdateCoordinator) -> None:
+        super().__init__(coordinator, "wifi_rssi")
+
+    @property
+    def native_value(self) -> int | None:
+        rssi = self.network_data.get("rssi")
+        return int(rssi) if rssi is not None else None

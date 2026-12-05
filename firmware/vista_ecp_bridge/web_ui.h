@@ -244,6 +244,15 @@ th { color: var(--muted); font-weight: 600; }
     </div>
 
     <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="border:none;margin:0;padding:0">Hardware Wiring Self-Test (Boot &amp; Live)</h2>
+        <button class="btn primary" onclick="runSelfTest()">Re-Run Self-Test</button>
+      </div>
+      <div id="selftest-summary" style="margin:8px 0;font-weight:600">Running boot check...</div>
+      <div id="selftest-rows" class="mono" style="font-size:0.84rem;line-height:1.6"></div>
+    </div>
+
+    <div class="card">
       <h2>Live Zone States (Wired &amp; Expansion/RF)</h2>
       <table>
         <thead><tr><th>Zone</th><th>State</th><th>Flags</th><th>Fault Count</th><th>Last Update</th></tr></thead>
@@ -827,6 +836,20 @@ async function fetchStatus() {
       `Errors (Chk/Frm/Par/Col): <b>${d.panel.checksum_errors}/${d.panel.framing_errors}/${d.panel.parity_errors}/${d.panel.collisions}</b>` +
       (d.panel.captured_installer_code ? `<br>Captured #20 PIN: <b style="color:#7ee787">${d.panel.captured_installer_code}</b>` : '');
 
+    if (d.selftest) {
+      const st = d.selftest;
+      const badge = (ok) => ok ? '<span class="pill ok">PASS</span>' : '<span class="pill bad">FAIL</span>';
+      document.getElementById('selftest-summary').innerHTML = st.completed
+        ? `${badge(st.all_ok)} ${st.summary || ''} <span style="color:var(--muted);font-weight:400">(@ ${st.timestamp_ms} ms)</span>`
+        : 'Waiting for boot self-test (~3.5s)...';
+      document.getElementById('selftest-rows').innerHTML = st.completed ? [
+        `${badge(st.rx_ok)} <b>ECP RX (Yellow &rarr; 47k &rarr; GPIO4):</b> ${st.rx_detail || ''}`,
+        `${badge(st.mon_ok)} <b>ECP Mon (Green &rarr; 47k &rarr; GPIO10):</b> ${st.mon_detail || ''}`,
+        `${badge(st.tx_loopback_ok)} <b>ECP TX / 2N3904 Loopback (GPIO5 &rarr; 1k &rarr; Q1 &rarr; Term 6):</b> ${st.tx_detail || ''}`,
+        `${badge(st.ecp_sync_ok)} <b>ECP Bus Sync (4800 8E2):</b> ${st.ecp_sync_ok ? 'PASS (synced)' : 'FAIL (not synced)'}`
+      ].join('<br>') : '';
+    }
+
     const zb = document.getElementById('zones-tbody');
     zb.innerHTML = (d.zones || []).map(z => {
       const st = z.open ? '<span class="pill bad">OPEN / FAULT</span>' : '<span class="pill ok">CLOSED</span>';
@@ -1009,6 +1032,13 @@ async function bypassZone() {
   });
   const j = await r.json();
   notify(j.message || j.error || 'Bypass queued');
+}
+
+async function runSelfTest() {
+  const r = await fetch('/api/selftest', {method: 'POST'});
+  const j = await r.json();
+  notify(j.summary || 'Self-test complete');
+  fetchStatus();
 }
 
 async function resetPasscodes1234(inputId) {

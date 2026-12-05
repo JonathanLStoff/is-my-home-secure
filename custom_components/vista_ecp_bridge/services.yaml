@@ -45,3 +45,124 @@ dump_functions:
       required: false
       selector:
         text:
+
+bypass_zone:
+  name: Bypass Zone
+  description: Toggle bypass on a VISTA-20P zone ([PIN] + 6 + [Zone]).
+  fields:
+    code:
+      name: 4-Digit PIN
+      required: true
+      selector:
+        text:
+    zone:
+      name: Zone Number
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 64
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:
+
+toggle_chime:
+  name: Toggle Chime
+  description: Toggle door chime mode ([PIN] + 9).
+  fields:
+    code:
+      name: 4-Digit PIN
+      required: true
+      selector:
+        text:
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:
+
+capture_installer_code:
+  name: Capture Installer Code
+  description: Send #20 to read installer code from F7 frames and optionally exit with *99.
+  fields:
+    exit_after:
+      name: Exit Programming (*99)
+      default: true
+      selector:
+        boolean:
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:
+
+set_user_code:
+  name: Set User Code
+  description: Set a user PIN in slot 03..33 ([Master PIN] + 8 + [Slot] + [New PIN]).
+  fields:
+    master_code:
+      name: Master PIN
+      required: true
+      selector:
+        text:
+    slot:
+      name: User Slot (3-33)
+      required: true
+      selector:
+        number:
+          min: 3
+          max: 33
+    new_code:
+      name: New 4-Digit PIN
+      required: true
+      selector:
+        text:
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:
+
+delete_user_code:
+  name: Delete User Code
+  description: Delete a user PIN in slot 03..33 ([Master PIN] + 8 + [Slot] + # + 0).
+  fields:
+    master_code:
+      name: Master PIN
+      required: true
+      selector:
+        text:
+    slot:
+      name: User Slot (3-33)
+      required: true
+      selector:
+        number:
+          min: 3
+          max: 33
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:
+
+disable_dialer:
+  name: Disable Dialer & LRR (Guarded)
+  description: Clear *41/*42 phone numbers, disable LRR (*29 0), and exit with *99.
+  fields:
+    force:
+      name: Force Outside Programming
+      default: false
+      selector:
+        boolean:
+    exit_after:
+      name: Exit Programming (*99)
+      default: true
+      selector:
+        boolean:
+    entry_id:
+      name: Config Entry ID
+      required: false
+      selector:
+        text:

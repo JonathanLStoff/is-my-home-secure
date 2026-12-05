@@ -180,6 +180,10 @@ class VistaEcpBridgeApiClient:
         action: str,
         code: str = "",
         keys: str = "",
+        zone: int | None = None,
+        slot: int | None = None,
+        installer_code: str = "",
+        new_code: str = "",
     ) -> dict[str, Any]:
         """Execute an arm/disarm/keypad/programming action via POST /api/command."""
         payload: dict[str, Any] = {"action": action}
@@ -187,6 +191,14 @@ class VistaEcpBridgeApiClient:
             payload["code"] = code
         if keys:
             payload["keys"] = keys
+        if zone is not None:
+            payload["zone"] = int(zone)
+        if slot is not None:
+            payload["slot"] = int(slot)
+        if installer_code:
+            payload["installer_code"] = installer_code
+        if new_code:
+            payload["new_code"] = new_code
         return await self._request_json("POST", "/api/command", payload=payload)
 
     async def async_arm_away(self, code: str = "") -> dict[str, Any]:
@@ -198,8 +210,43 @@ class VistaEcpBridgeApiClient:
     async def async_arm_night(self, code: str = "") -> dict[str, Any]:
         return await self.async_send_command("arm_night", code=code)
 
+    async def async_arm_instant(self, code: str = "") -> dict[str, Any]:
+        return await self.async_send_command("arm_instant", code=code)
+
+    async def async_arm_max(self, code: str = "") -> dict[str, Any]:
+        return await self.async_send_command("arm_max", code=code)
+
     async def async_disarm(self, code: str) -> dict[str, Any]:
         return await self.async_send_command("disarm", code=code)
+
+    async def async_toggle_chime(self, code: str) -> dict[str, Any]:
+        return await self.async_send_command("toggle_chime", code=code)
+
+    async def async_bypass_zone(self, code: str, zone: int) -> dict[str, Any]:
+        return await self.async_send_command("bypass_zone", code=code, zone=zone)
+
+    async def async_read_installer_code(self) -> dict[str, Any]:
+        return await self.async_send_command("read_installer_code")
+
+    async def async_exit_programming(self) -> dict[str, Any]:
+        return await self.async_send_command("exit_programming")
+
+    async def async_set_user_code(
+        self, master_code: str, slot: int, new_code: str
+    ) -> dict[str, Any]:
+        return await self.async_send_command(
+            "set_user_code", code=master_code, slot=slot, new_code=new_code
+        )
+
+    async def async_delete_user_code(
+        self, master_code: str, slot: int
+    ) -> dict[str, Any]:
+        return await self.async_send_command(
+            "delete_user_code", code=master_code, slot=slot
+        )
+
+    async def async_disable_dialer(self) -> dict[str, Any]:
+        return await self.async_send_command("disable_dialer")
 
     async def async_send_keys(self, keys: str) -> dict[str, Any]:
         return await self.async_send_command("keypad", keys=keys)
